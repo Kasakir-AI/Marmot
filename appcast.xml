@@ -7,6 +7,20 @@
     <language>en</language>
     <!-- MARMOT_APPCAST_ITEMS -->
     <item>
+      <title>Marmot 1.1.1</title>
+      <description><![CDATA[
+<p>A fix for the Permissions checklist on macOS 27.</p>
+<ul>
+<li><strong>Full Disk Access shows correctly again.</strong> On macOS 27, Marmot checked a file that macOS no longer lets any app read, so Settings → Permissions said "Not granted" even when Full Disk Access was turned on. Marmot now checks several places that only Full Disk Access can open, and the row turns green when access is on. The same fix applies to the first-run guide and the warning before a cleanup.</li>
+</ul>
+      ]]></description>
+      <pubDate>Tue, 22 Dec 2026 15:20:22 -0500</pubDate>
+      <sparkle:version>207</sparkle:version>
+      <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Kasakir-AI/Marmot/releases/download/v1.1.1/Marmot-1.1.1.zip" sparkle:edSignature="0/Io40GFGQGiBSNSKYoDsgQY/WMf0z9y9XcInjKBITc+p11vUmUy0RkZU92nti4F4c3NdYyLzqgvi980fLUfCw==" length="2706482" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Marmot 1.1.0</title>
       <description><![CDATA[
 <p>Marmot 1.1.0 fixes the cases where uninstalling an app got stuck, adds ways to stop and undo bigger jobs, and makes every cleanup a little safer.</p>

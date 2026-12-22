@@ -4,8 +4,8 @@
 # Lives in the tap repo: github.com/Kasakir-AI/homebrew-tap (Casks/marmot.rb)
 # Regenerate for each release with: sh scripts/make-cask.sh
 cask "marmot" do
-  version "1.1.0"
-  sha256 "d4829591e74832c38cf8e717e4003093648df739064250e27a79ab83e2afa994"
+  version "1.1.1"
+  sha256 "95984e9948d7257ac4ee6743ddaf910804a85c4bb27e8effa6fe090e66fdc336"
 
   url "https://github.com/Kasakir-AI/Marmot/releases/download/v#{version}/Marmot-#{version}.dmg"
   name "Marmot"
