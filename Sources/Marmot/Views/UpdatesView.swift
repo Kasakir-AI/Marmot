@@ -8,6 +8,7 @@ struct UpdatesView: View {
     @State private var checkedOnce = false
     @State private var upgrading: Set<String> = []
     @State private var message: String?
+    @State private var pendingUpgrade: AppUpdate?
 
     var body: some View {
         Group {
@@ -40,6 +41,28 @@ struct UpdatesView: View {
             }
         }
         .navigationSubtitle(checkedOnce ? "\(updates.count) updates available" : "")
+        .confirmationDialog(
+            pendingUpgrade.map { "Upgrade \($0.appName)?" } ?? "Upgrade?",
+            isPresented: Binding(
+                get: { pendingUpgrade != nil },
+                set: { if !$0 { pendingUpgrade = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Upgrade") {
+                if let update = pendingUpgrade { upgrade(update) }
+                pendingUpgrade = nil
+            }
+            Button("Cancel", role: .cancel) { pendingUpgrade = nil }
+        } message: {
+            Text(pendingUpgrade.map { brewUpgradeCommand(for: $0) } ?? "")
+        }
+    }
+
+    private func brewUpgradeCommand(for update: AppUpdate) -> String {
+        let cask = update.id.replacingOccurrences(of: "brew:", with: "")
+        let brew = Shell.brewPath ?? "brew"
+        return "\(brew) upgrade --cask -- \(cask)"
     }
 
     private var startState: some View {
@@ -84,7 +107,7 @@ struct UpdatesView: View {
     private func actionButton(_ update: AppUpdate) -> some View {
         if update.channel == "Homebrew" {
             Button {
-                upgrade(update)
+                pendingUpgrade = update
             } label: {
                 if upgrading.contains(update.id) {
                     ProgressView().controlSize(.small)
@@ -131,7 +154,7 @@ struct UpdatesView: View {
         upgrading.insert(update.id)
         Task { @MainActor in
             let out = await Task.detached {
-                Shell.run(brew, ["upgrade", "--cask", cask], timeout: 600)
+                Shell.run(brew, ["upgrade", "--cask", "--", cask], timeout: 600)
             }.value
             upgrading.remove(update.id)
             if out.succeeded {

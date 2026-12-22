@@ -58,20 +58,47 @@ struct MenuBarHUD: View {
                         Spacer()
                         Text(ByteFormat.string(cleanup.totalFound))
                             .font(.caption.weight(.semibold).monospacedDigit())
-                        if !cleanup.scanning {
+                        if cleanup.scanning {
+                            Button("Cancel") { cleanup.cancel() }
+                                .controlSize(.mini)
+                        } else {
                             Button("Smart Scan") { cleanup.rescan() }
                                 .controlSize(.mini)
                         }
                     }
+                    if cleanup.scanning {
+                        Text("Scanning… \(cleanup.progressCategory.isEmpty ? cleanup.progressPath : cleanup.progressCategory)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 } else {
                     Divider()
-                    Button {
-                        cleanup.rescan()
-                    } label: {
-                        Label("Smart Scan", systemImage: "wand.and.stars")
-                            .font(.caption)
+                    if cleanup.scanning {
+                        HStack {
+                            Text("Scanning…")
+                                .font(.caption)
+                            Spacer()
+                            Button("Cancel") { cleanup.cancel() }
+                                .controlSize(.mini)
+                        }
+                        if !cleanup.progressPath.isEmpty {
+                            Text(cleanup.progressPath)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    } else {
+                        Button {
+                            cleanup.rescan()
+                        } label: {
+                            Label("Smart Scan", systemImage: "wand.and.stars")
+                                .font(.caption)
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
                 if freedThisWeek > 0 {
                     HStack {

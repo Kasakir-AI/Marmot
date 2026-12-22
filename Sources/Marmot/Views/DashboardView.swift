@@ -226,6 +226,15 @@ struct DashboardView: View {
                         Button("Review & Clean…") { onNavigate(.cleanup) }
                             .disabled(cleanup.totalFound == 0)
                     }
+                    if cleanup.scanning {
+                        scanProgressRow
+                    }
+                    if cleanup.partial {
+                        Label("Scan cancelled, results are partial.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 } else {
                     Text("Find out how much space caches, logs, leftovers, and old junk are hoarding — nothing is removed without your review.")
                         .font(.callout)
@@ -234,6 +243,9 @@ struct DashboardView: View {
                     HStack {
                         Spacer()
                         smartScanButton
+                    }
+                    if cleanup.scanning {
+                        scanProgressRow
                     }
                 }
             }
@@ -256,6 +268,24 @@ struct DashboardView: View {
         }
         .buttonStyle(.borderedProminent)
         .disabled(cleanup.scanning)
+    }
+
+    private var scanProgressRow: some View {
+        HStack(spacing: 8) {
+            ProgressView(value: Double(cleanup.categoriesDone),
+                         total: Double(max(cleanup.categoriesTotal, 1)))
+                .frame(width: 80)
+            Text(cleanup.progressCategory.isEmpty ? "Scanning…" : cleanup.progressCategory)
+                .font(.caption)
+            Text(cleanup.progressPath)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button("Cancel") { cleanup.cancel() }
+                .controlSize(.small)
+        }
     }
 
     private var categoryShares: [GroupShare] {
@@ -346,11 +376,11 @@ struct DashboardView: View {
                     HStack(spacing: 10) {
                         Image(systemName: section.icon)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Contrast.labelColor(on: Theme.color(for: section)))
                             .frame(width: 28, height: 28)
                             .background(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .fill(Theme.color(for: section).gradient)
+                                    .fill(Theme.color(for: section))
                             )
                         VStack(alignment: .leading, spacing: 1) {
                             Text(section.rawValue)

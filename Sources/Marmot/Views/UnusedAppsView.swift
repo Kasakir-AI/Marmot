@@ -9,6 +9,7 @@ struct UnusedAppsView: View {
     @State private var months = 6
     @State private var activePlan: ChangePlan?
     @State private var buildingPlan = false
+    @AppStorage(Prefs.timeCapsule) private var timeCapsule = false
 
     private var cutoff: Date {
         Calendar.current.date(byAdding: .month, value: -months, to: Date()) ?? Date()
@@ -103,11 +104,28 @@ struct UnusedAppsView: View {
     private func buildPlan(for app: InstalledApp) {
         buildingPlan = true
         Task { @MainActor in
-            let plan = await Task.detached(priority: .userInitiated) {
+            var plan = await Task.detached(priority: .userInitiated) {
                 UninstallEngine.uninstallPlan(for: app)
             }.value
+            var archive: URL?
+            if timeCapsule {
+                guard let destination = askForArchiveDestination(app: app) else {
+                    buildingPlan = false
+                    return
+                }
+                archive = destination
+            }
+            plan = UninstallEngine.preparedPlan(plan, app: app, archiveDestination: archive)
             buildingPlan = false
             activePlan = plan
         }
+    }
+
+    private func askForArchiveDestination(app: InstalledApp) -> URL? {
+        let panel = NSSavePanel()
+        panel.title = "Save Time Capsule"
+        panel.nameFieldStringValue = "\(app.name)-TimeCapsule.zip"
+        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }

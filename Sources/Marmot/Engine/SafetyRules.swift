@@ -1,10 +1,17 @@
 import Foundation
+import Darwin
 
 /// Safety-first boundaries. A path must pass `isSafeToRemove` before the
 /// executor will touch it, no matter what a scanner produced.
 enum SafetyRules {
 
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    /// App install locations scanned by the uninstaller. Shared so the
+    /// safety gate and the inventory never drift apart.
+    static var appLocations: [String] {
+        ["/Applications", home + "/Applications"]
+    }
 
     /// Absolute prefixes that must never be removed, under any circumstances.
     static var systemProtectedPrefixes: [String] {
@@ -60,6 +67,7 @@ enum SafetyRules {
             home + "/.cargo",
             home + "/.gradle",
             home + "/Downloads",
+            home + "/Applications",
             "/Applications",
             "/Library/LaunchAgents",
             "/Library/LaunchDaemons",
@@ -74,7 +82,7 @@ enum SafetyRules {
         let defaults = ["/Projects", "/GitHub", "/dev", "/Code", "/Developer", "/Documents/GitHub", "/repos"]
             .map { home + $0 }
         let custom = UserDefaults.standard.stringArray(forKey: Prefs.purgePaths) ?? []
-        return defaults + custom
+        return (defaults + custom).filter(isAcceptablePurgeRoot)
     }
 
     /// User-managed whitelist: paths the user never wants touched.
@@ -84,16 +92,20 @@ enum SafetyRules {
     }
 
     static func isWhitelisted(_ path: String) -> Bool {
-        let p = normalize(path)
-        return whitelist.contains { isSameOrInside(p, normalize($0)) }
+        whitelistMatches(path) { candidate, root in isSameOrInside(candidate, root) }
     }
 
     /// The first whitelisted path that sits strictly *inside* `path`.
     /// Removing `path` would carry that protected item to the Trash with
     /// it, so the executor skips the whole folder and names the culprit.
     static func whitelistedDescendant(of path: String) -> String? {
-        let p = normalize(path)
-        return whitelist.map(normalize).first { isStrictlyInside($0, p) }
+        let candidates = pathForms(path)
+        return whitelist.first { entry in
+            let roots = pathForms(entry)
+            return candidates.contains { candidate in
+                roots.contains { isStrictlyInside($0, candidate) }
+            }
+        }
     }
 
     /// The core gate. Conservative: on any doubt, refuse.
@@ -121,12 +133,23 @@ enum SafetyRules {
         // Never inside a media library package.
         let lower = pathKey(p)
         if libraryPackageMarkers.contains(where: { lower.contains($0) }) { return false }
+        // Only user-picked folders can hold a media library; cache and build
+        // folders are never walked, so large junk folders stay cleanable.
+        if (allowUserFiles || !extraRoots.isEmpty) && directoryContainsLibraryPackage(p) { return false }
 
         // Never an always-protected area, anything inside one, or a folder
         // that contains one (e.g. ~/Library/Developer/Xcode holds Archives).
         for prefix in systemProtectedPrefixes {
             let n = normalize(prefix)
             if isSameOrInside(p, n) || isStrictlyInside(n, p) { return false }
+        }
+        if let resolved = resolvedPathIfPresent(p) {
+            for prefix in systemProtectedPrefixes {
+                let n = normalize(prefix)
+                if isSameOrInside(resolved, n) || isStrictlyInside(n, resolved) { return false }
+            }
+            let resolvedLower = pathKey(resolved)
+            if libraryPackageMarkers.contains(where: { resolvedLower.contains($0) }) { return false }
         }
         // Folders the user explicitly picked for this plan (e.g. Duplicates
         // scan folders), minus anything too broad or system-owned.
@@ -138,8 +161,9 @@ enum SafetyRules {
         if !allowUserFiles
             && !(allowPurgeRoots && isInsideUserDataPurgeRoot(p))
             && !isInside(p, anyOf: extras) {
-            for prefix in userDataPrefixes where isSameOrInside(p, normalize(prefix)) {
-                return false
+            for prefix in userDataPrefixes {
+                let n = normalize(prefix)
+                if isSameOrInside(p, n) || isStrictlyInside(n, p) { return false }
             }
         }
 
@@ -150,6 +174,17 @@ enum SafetyRules {
         roots += extras
         let matching = roots.map(normalize).filter { isStrictlyInsideExact(p, $0) }
         guard let root = matching.max(by: { $0.count < $1.count }) else { return false }
+
+        if isHomeApplicationsRoot(root) && !isAllowedHomeApplicationsPath(p) { return false }
+
+        // A symlink standing in for the root would send every removal under
+        // it somewhere else. realpath then re-checks protected prefixes.
+        if isSymlink(root) { return false }
+        if let resolvedRoot = resolvedPathIfPresent(root) {
+            for prefix in systemProtectedPrefixes where isSameOrInside(resolvedRoot, normalize(prefix)) {
+                return false
+            }
+        }
 
         // The string checks above only mean something if the path really
         // lives where it says. A symlinked folder between the root and the
@@ -176,6 +211,30 @@ enum SafetyRules {
         return isInside(p, anyOf: unlocked)
     }
 
+    /// Settings uses this to reject a purge folder that is too broad to
+    /// become a removal root.
+    static func isAcceptablePurgeRoot(_ root: String) -> Bool {
+        isAcceptableExtraRoot(root)
+    }
+
+    /// Short reason a folder cannot be a project purge root, or nil if it can.
+    static func purgeRootRejectionReason(_ root: String) -> String? {
+        let r = normalize(root)
+        if r.isEmpty { return "Enter a folder path." }
+        if isAcceptablePurgeRoot(r) { return nil }
+        if pathKey(r) == pathKey(home) { return "The home folder is too broad." }
+        if r.split(separator: "/").count < 2 { return "That path is too broad." }
+        let tooBroad = [home + "/Library", "/Library", "/Applications", "/private", "/Users/Shared"]
+        if tooBroad.contains(where: { isSameOrInside(r, normalize($0)) }) {
+            return "That folder is too broad to scan as a project root."
+        }
+        if systemProtectedPrefixes.contains(where: { isSameOrInside(r, normalize($0)) }) {
+            return "That folder is protected and cannot be a project root."
+        }
+        if isSymlink(r) { return "Symbolic links cannot be project roots." }
+        return "That folder cannot be used as a project root."
+    }
+
     /// A folder the user explicitly picked (e.g. a Duplicates scan folder)
     /// may act as a removal root for that plan — but never "/", the home
     /// folder, anything in ~/Library, a top-level system folder, or a
@@ -189,7 +248,28 @@ enum SafetyRules {
         for prefix in tooBroad + systemProtectedPrefixes where isSameOrInside(r, normalize(prefix)) {
             return false
         }
+        if isSymlink(r) { return false }
+        if let resolved = resolvedPathIfPresent(r) {
+            // /var is a symlink to /private/var, and /private/var/folders is
+            // an allowed cleanup root, so a resolved /private path is fine
+            // unless it lands in a system-protected area.
+            for prefix in systemProtectedPrefixes where isSameOrInside(resolved, normalize(prefix)) {
+                return false
+            }
+        }
         return true
+    }
+
+    /// True when `path` exists, including a broken symlink.
+    static func itemExists(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0
+    }
+
+    static func isSymlink(_ path: String) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
     }
 
     // MARK: - Path comparison
@@ -223,11 +303,18 @@ enum SafetyRules {
         p.hasPrefix(root + "/") && p.count > root.count + 1
     }
 
-    /// True when a folder *between* `root` and the item is a symbolic link.
-    /// The item itself may be a link (trashing a link removes only the
-    /// link), and the root is trusted. A component that doesn't exist ends
-    /// the check: there is nothing on disk to follow.
+    /// True when a folder *between* `root` and the item is a symbolic link,
+    /// or when the root itself is a link. The item itself may be a link
+    /// (trashing a link removes only the link). A missing component ends
+    /// the check; any other lstat error fails closed.
     static func traversesSymlink(_ p: String, below root: String) -> Bool {
+        var rootStat = stat()
+        if lstat(root, &rootStat) == 0 {
+            if (rootStat.st_mode & S_IFMT) == S_IFLNK { return true }
+        } else if errno != ENOENT {
+            return true
+        }
+
         let parts = p.split(separator: "/").map(String.init)
         let rootDepth = root.split(separator: "/").count
         guard parts.count > rootDepth + 1 else { return false }
@@ -235,7 +322,7 @@ enum SafetyRules {
         for part in parts[rootDepth..<(parts.count - 1)] {
             current += "/" + part
             var st = stat()
-            guard lstat(current, &st) == 0 else { return false }
+            guard lstat(current, &st) == 0 else { return errno != ENOENT }
             if (st.st_mode & S_IFMT) == S_IFLNK { return true }
         }
         return false
@@ -254,5 +341,79 @@ enum SafetyRules {
         var p = (path as NSString).expandingTildeInPath
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         return p
+    }
+
+    // MARK: - Internals
+
+    private static func isHomeApplicationsRoot(_ root: String) -> Bool {
+        pathKey(root) == pathKey(home + "/Applications")
+    }
+
+    /// ~/Applications itself stays unremovable. Inside it, only an `.app`
+    /// bundle (or something inside one) may go, including one vendor folder
+    /// deep, matching `/Applications/Vendor/Vendor.app`.
+    private static func isAllowedHomeApplicationsPath(_ p: String) -> Bool {
+        let root = normalize(home + "/Applications")
+        guard isStrictlyInsideExact(p, root) else { return false }
+        let rest = String(p.dropFirst(root.count + 1))
+        let parts = rest.split(separator: "/").map(String.init)
+        if parts.first?.hasSuffix(".app") == true { return true }
+        if parts.count >= 2 && parts[1].hasSuffix(".app") { return true }
+        return false
+    }
+
+    /// True when `path` is a folder that holds a media library package at any
+    /// depth. Enumerates without following symlinks or entering packages.
+    /// Stops at the first match. A folder too big or too deep to check
+    /// fully fails closed so a buried library cannot slip through.
+    private static func directoryContainsLibraryPackage(_ path: String) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return false }
+
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsPackageDescendants]
+        ) else { return false }
+
+        var entries = 0
+        for case let url as URL in enumerator {
+            entries += 1
+            if entries > 200_000 { return true }
+            let lower = url.lastPathComponent.lowercased()
+            if libraryPackageMarkers.contains(where: { lower.hasSuffix($0) }) {
+                return true
+            }
+            if enumerator.level >= 12,
+               (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func resolvedPathIfPresent(_ path: String) -> String? {
+        guard let resolved = path.withCString({ realpath($0, nil) }) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    private static func pathForms(_ path: String) -> [String] {
+        let n = normalize(path)
+        if let resolved = resolvedPathIfPresent(n), pathKey(resolved) != pathKey(n) {
+            return [n, resolved]
+        }
+        return [n]
+    }
+
+    private static func whitelistMatches(_ path: String, _ compare: (String, String) -> Bool) -> Bool {
+        let candidates = pathForms(path)
+        return whitelist.contains { entry in
+            let roots = pathForms(entry)
+            return candidates.contains { candidate in
+                roots.contains { compare(candidate, $0) }
+            }
+        }
     }
 }

@@ -92,6 +92,11 @@ final class StatsSampler: ObservableObject {
     var previousProcTimes: [pid_t: UInt64] = [:]
     var previousProcSample = Date()
     let historyLength = 40
+    /// History kept on the sample queue so sampling never reads `snapshot`
+    /// after it has been published to the main thread.
+    private var cpuHistory: [Double] = []
+    private var memoryHistory: [Double] = []
+    private var networkHistory = NetworkStats()
 
     func start() {
         stop()
@@ -114,14 +119,17 @@ final class StatsSampler: ObservableObject {
             snap.cpu = self.sampleCPU()
             snap.memory = Self.sampleMemory()
             snap.disk = self.sampleDisk()
-            snap.network = self.sampleNetwork(previousHistory: self.snapshot.network)
+            snap.network = self.sampleNetwork(previousHistory: self.networkHistory)
             snap.battery = Self.sampleBattery()
             snap.gpuUsage = Self.sampleGPU()
             snap.topProcesses = self.sampleProcesses()
             snap.uptime = Self.uptimeString()
             snap.thermal = ProcessInfo.processInfo.thermalState
-            snap.cpu.history = Array((self.snapshot.cpu.history + [snap.cpu.totalUsage]).suffix(30))
-            snap.memory.history = Array((self.snapshot.memory.history + [snap.memory.usedPercent]).suffix(30))
+            self.cpuHistory = Array((self.cpuHistory + [snap.cpu.totalUsage]).suffix(30))
+            self.memoryHistory = Array((self.memoryHistory + [snap.memory.usedPercent]).suffix(30))
+            snap.cpu.history = self.cpuHistory
+            snap.memory.history = self.memoryHistory
+            self.networkHistory = snap.network
             snap.healthReport = HealthReport.compute(
                 cpuUsage: snap.cpu.totalUsage,
                 memoryUsedPercent: snap.memory.usedPercent,

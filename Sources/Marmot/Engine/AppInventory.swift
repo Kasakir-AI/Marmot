@@ -14,6 +14,7 @@ final class AppInventory: ObservableObject {
     @Published private(set) var apps: [InstalledApp] = []
     @Published private(set) var loading = false
     private var loadedOnce = false
+    private var refreshID = 0
 
     private struct SizeCacheEntry: Codable {
         let mtime: TimeInterval
@@ -45,10 +46,13 @@ final class AppInventory: ObservableObject {
     func refresh() {
         loadedOnce = true
         loading = true
+        refreshID += 1
+        let generation = refreshID
         Task { @MainActor in
             let found = await Task.detached(priority: .userInitiated) {
                 UninstallEngine.installedApps(computeSizes: false)
             }.value
+            guard generation == self.refreshID else { return }
 
             // Seed cached sizes immediately; only changed bundles recompute.
             var seeded = found
@@ -70,6 +74,7 @@ final class AppInventory: ObservableObject {
                     group.addTask { (app.id, FileSizer.size(of: app.path)) }
                 }
                 for await (id, size) in group {
+                    guard generation == self.refreshID else { return }
                     if let index = self.apps.firstIndex(where: { $0.id == id }) {
                         self.apps[index] = self.apps[index].withSize(size)
                         if let mtime = Self.bundleMTime(self.apps[index].path) {
@@ -79,6 +84,7 @@ final class AppInventory: ObservableObject {
                     }
                 }
             }
+            guard generation == self.refreshID else { return }
             self.saveCache(keeping: Set(found.map(\.path)))
         }
     }

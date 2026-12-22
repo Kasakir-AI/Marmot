@@ -11,6 +11,12 @@ final class CleanupModel: ObservableObject {
     @Published private(set) var categories: [CleanupCategory] = CleanupScanner.categories()
     @Published private(set) var scanning = false
     @Published private(set) var lastScan: Date?
+    @Published var progressPath = ""
+    @Published var progressCategory = ""
+    @Published private(set) var categoriesDone = 0
+    @Published private(set) var categoriesTotal = 0
+    /// The last scan was cancelled: sizes only cover categories that finished.
+    @Published private(set) var partial = false
 
     var scannedOnce: Bool { lastScan != nil }
     /// Categories overlap (e.g. Chrome's cache sits inside the Google
@@ -31,6 +37,8 @@ final class CleanupModel: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("scancache.json")
     }
+
+    private var cancelFlag = CancelFlag()
 
     private init() {
         // Decode the cache off the main thread so launch stays instant;
@@ -53,9 +61,20 @@ final class CleanupModel: ObservableObject {
 
     // MARK: - Scanning
 
+    func cancel() {
+        cancelFlag.value = true
+    }
+
     func rescan() {
         guard !scanning else { return }
         scanning = true
+        partial = false
+        progressPath = ""
+        progressCategory = ""
+        categoriesDone = 0
+        categoriesTotal = categories.count
+        cancelFlag = CancelFlag()
+        let flag = cancelFlag
         for index in categories.indices {
             categories[index].isScanning = true
         }
@@ -63,21 +82,36 @@ final class CleanupModel: ObservableObject {
             let base = CleanupScanner.categories()
             await withTaskGroup(of: (Int, [ChangeItem]).self) { group in
                 for (index, category) in base.enumerated() {
+                    let name = category.name
                     group.addTask {
-                        (index, CleanupScanner.scan(categoryID: category.id))
+                        let items = CleanupScanner.scan(categoryID: category.id, cancelled: flag) { path in
+                            DispatchQueue.main.async {
+                                CleanupModel.shared.progressPath = path
+                                CleanupModel.shared.progressCategory = name
+                            }
+                        }
+                        return (index, items)
                     }
                 }
                 for await (index, items) in group {
                     self.categories[index].items = items
                     self.categories[index].isScanning = false
+                    self.categoriesDone += 1
                 }
             }
             self.scanning = false
-            self.lastScan = Date()
-            self.saveCache()
-            TrendStore.shared.record(
-                junkTotal: self.totalFound,
-                categorySizes: Dictionary(uniqueKeysWithValues: self.categories.map { ($0.id, $0.size) }))
+            self.partial = flag.value
+            self.progressPath = ""
+            self.progressCategory = ""
+            if !flag.value {
+                self.lastScan = Date()
+                self.saveCache()
+                TrendStore.shared.record(
+                    junkTotal: self.totalFound,
+                    categorySizes: Dictionary(uniqueKeysWithValues: self.categories.map { ($0.id, $0.size) }))
+            } else if self.lastScan == nil {
+                self.lastScan = Date()
+            }
         }
     }
 

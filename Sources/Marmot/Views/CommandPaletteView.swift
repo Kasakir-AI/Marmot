@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct PaletteItem: Identifiable {
-    let id = UUID()
+    let id: String
     let title: String
     let subtitle: String
     let icon: String
@@ -16,6 +16,7 @@ struct CommandPaletteView: View {
     var onClose: () -> Void
 
     @State private var query = ""
+    @State private var selectedIndex = 0
     @FocusState private var searchFocused: Bool
 
     private var filtered: [PaletteItem] {
@@ -46,7 +47,15 @@ struct CommandPaletteView: View {
                         .textFieldStyle(.plain)
                         .font(.title3)
                         .focused($searchFocused)
-                        .onSubmit { runFirst() }
+                        .onSubmit { runSelected() }
+                        .onKeyPress(.upArrow) {
+                            selectedIndex = PaletteSelection.move(selectedIndex, delta: -1, count: filtered.count)
+                            return .handled
+                        }
+                        .onKeyPress(.downArrow) {
+                            selectedIndex = PaletteSelection.move(selectedIndex, delta: 1, count: filtered.count)
+                            return .handled
+                        }
                     Badge(text: "esc")
                 }
                 .padding(12)
@@ -59,40 +68,50 @@ struct CommandPaletteView: View {
                         .foregroundStyle(.tertiary)
                         .padding(24)
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(Array(filtered.prefix(8).enumerated()), id: \.element.id) { index, item in
-                                Button {
-                                    item.action()
-                                    onClose()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: item.icon)
-                                            .foregroundStyle(.tint)
-                                            .frame(width: 22)
-                                        VStack(alignment: .leading, spacing: 0) {
-                                            Text(item.title)
-                                                .font(.callout.weight(.medium))
-                                            Text(item.subtitle)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
+                                    Button {
+                                        item.action()
+                                        onClose()
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: item.icon)
+                                                .foregroundStyle(.tint)
+                                                .frame(width: 22)
+                                            VStack(alignment: .leading, spacing: 0) {
+                                                Text(item.title)
+                                                    .font(.callout.weight(.medium))
+                                                Text(item.subtitle)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            if index == selectedIndex {
+                                                Badge(text: "↩")
+                                            }
                                         }
-                                        Spacer()
-                                        if index == 0 {
-                                            Badge(text: "↩")
-                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(index == selectedIndex
+                                                    ? Color.accentColor.opacity(0.14) : Color.clear)
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .id(item.id)
                                 }
-                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .frame(maxHeight: 320)
+                        .onChange(of: selectedIndex) { _, index in
+                            if filtered.indices.contains(index) {
+                                proxy.scrollTo(filtered[index].id, anchor: .center)
                             }
                         }
-                        .padding(.vertical, 6)
                     }
-                    .frame(maxHeight: 320)
                 }
             }
             .frame(width: 480)
@@ -105,11 +124,18 @@ struct CommandPaletteView: View {
         }
         .onAppear { searchFocused = true }
         .onExitCommand { onClose() }
+        .onChange(of: query) { _, _ in
+            selectedIndex = 0
+        }
+        .onChange(of: filtered.count) { _, count in
+            selectedIndex = PaletteSelection.clamp(selectedIndex, count: count)
+        }
     }
 
-    private func runFirst() {
-        guard let first = filtered.first else { return }
-        first.action()
+    private func runSelected() {
+        let index = PaletteSelection.clamp(selectedIndex, count: filtered.count)
+        guard filtered.indices.contains(index) else { return }
+        filtered[index].action()
         onClose()
     }
 }

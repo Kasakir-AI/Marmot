@@ -8,6 +8,7 @@ struct CleanupView: View {
 
     @ObservedObject private var model = CleanupModel.shared
     @State private var selectedCategoryIDs: Set<String> = []
+    @State private var touchedCategoryIDs: Set<String> = []
     @State private var activePlan: ChangePlan?
     @State private var lastResultSummary: String?
 
@@ -15,6 +16,11 @@ struct CleanupView: View {
         VStack(spacing: 0) {
             if !model.scannedOnce && !model.scanning {
                 startState
+            } else if model.scanning && !model.scannedOnce {
+                ScanningStateView(
+                    title: scanTitle,
+                    progress: (done: model.categoriesDone, total: max(model.categoriesTotal, 1)),
+                    path: scanPath) { model.cancel() }
             } else {
                 categoryList
             }
@@ -30,16 +36,29 @@ struct CleanupView: View {
             }
         }
         .onAppear {
-            if selectedCategoryIDs.isEmpty {
-                selectedCategoryIDs = model.nonEmptyCategoryIDs
-            }
+            selectedCategoryIDs = CleanupSelection.afterScan(
+                previous: selectedCategoryIDs,
+                touched: touchedCategoryIDs,
+                categories: model.categories)
         }
         .onChange(of: model.scanning) { _, isScanning in
             if !isScanning {
-                selectedCategoryIDs = model.nonEmptyCategoryIDs
+                selectedCategoryIDs = CleanupSelection.afterScan(
+                    previous: selectedCategoryIDs,
+                    touched: touchedCategoryIDs,
+                    categories: model.categories)
             }
         }
         .navigationSubtitle(subtitle)
+    }
+
+    private var scanTitle: String {
+        if model.progressCategory.isEmpty { return "Scanning…" }
+        return "Scanning \(model.progressCategory)…"
+    }
+
+    private var scanPath: String {
+        model.progressPath
     }
 
     private var subtitle: String {
@@ -68,17 +87,49 @@ struct CleanupView: View {
     // MARK: Category list
 
     private var categoryList: some View {
-        List {
-            if let summary = lastResultSummary {
-                Label(summary, systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
+        VStack(spacing: 0) {
+            if model.scanning {
+                HStack(spacing: 10) {
+                    ProgressView(value: Double(model.categoriesDone),
+                                 total: Double(max(model.categoriesTotal, 1)))
+                        .frame(width: 120)
+                    Text(scanTitle)
+                        .font(.caption)
+                    Text(model.progressPath)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Cancel") { model.cancel() }
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                Divider()
             }
-            ForEach(model.categories) { category in
-                categoryRow(category)
+            if model.partial {
+                Label("Scan cancelled, results are partial.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                Divider()
             }
+            List {
+                if let summary = lastResultSummary {
+                    Label(summary, systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                }
+                ForEach(model.categories) { category in
+                    categoryRow(category)
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .animation(.default, value: model.totalFound)
         }
-        .listStyle(.inset(alternatesRowBackgrounds: true))
-        .animation(.default, value: model.totalFound)
     }
 
     private func categoryRow(_ category: CleanupCategory) -> some View {
@@ -86,6 +137,7 @@ struct CleanupView: View {
             Toggle("", isOn: Binding(
                 get: { selectedCategoryIDs.contains(category.id) },
                 set: { on in
+                    touchedCategoryIDs.insert(category.id)
                     if on {
                         selectedCategoryIDs.insert(category.id)
                     } else {
@@ -96,6 +148,7 @@ struct CleanupView: View {
             .toggleStyle(.checkbox)
             .labelsHidden()
             .disabled(category.items.isEmpty)
+            .accessibilityLabel(category.name)
 
             Image(systemName: category.icon)
                 .font(.title3)
@@ -136,6 +189,7 @@ struct CleanupView: View {
         ToolbarItemGroup {
             if model.scanning {
                 ProgressView().controlSize(.small)
+                Button("Cancel") { model.cancel() }
             }
             Button {
                 model.rescan()

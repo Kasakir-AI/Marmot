@@ -3,17 +3,25 @@ import AppKit
 
 struct SettingsView: View {
 
+    /// The Settings scene uses a fixed size. The in-window copy fills the detail column.
+    var fixedSize = false
+
     @AppStorage(Prefs.defaultDryRun) private var defaultDryRun = true
     @AppStorage(Prefs.hudEnabled) private var hudEnabled = true
     @State private var whitelist: [String] = SafetyRules.whitelist
     @State private var newPath = ""
     @State private var purgePaths: [String] = UserDefaults.standard.stringArray(forKey: Prefs.purgePaths) ?? []
     @State private var newPurgePath = ""
+    @State private var purgeRejectReason: String?
+    @State private var openAtLogin = LoginItem.isEnabled
+    @State private var loginItemError: String?
 
     var body: some View {
         TabView {
             generalTab
                 .tabItem { Label("General", systemImage: "gear") }
+            permissionsTab
+                .tabItem { Label("Permissions", systemImage: "lock.shield") }
             whitelistTab
                 .tabItem { Label("Protected Paths", systemImage: "shield") }
             purgeTab
@@ -21,9 +29,23 @@ struct SettingsView: View {
             supportTab
                 .tabItem { Label("Support", systemImage: "heart") }
         }
-        .frame(width: 520, height: 380)
+        .frame(width: fixedSize ? 520 : nil, height: fixedSize ? 380 : nil)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Covers the standalone ⌘, window too (it's outside MainWindow's tint).
         .tint(Theme.palette(named: accentName)?.accent ?? .mint)
+    }
+
+    private var permissionsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Marmot works without these. Granting them lets scans see more and lets some removals finish.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                PermissionsChecklist()
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     @AppStorage(Prefs.supporter) private var supporter = false
@@ -86,6 +108,27 @@ struct SettingsView: View {
         Form {
             Toggle("Show menu bar HUD", isOn: $hudEnabled)
             Toggle("Suggest dry run before applying", isOn: $defaultDryRun)
+            Toggle("Open at Login", isOn: $openAtLogin)
+                .onChange(of: openAtLogin) { _, on in
+                    // Resetting the toggle after a failure re-enters here; skip
+                    // that pass so the error text stays visible.
+                    guard on != LoginItem.isEnabled else { return }
+                    do {
+                        try LoginItem.setEnabled(on)
+                        loginItemError = nil
+                    } catch {
+                        loginItemError = error.localizedDescription
+                        openAtLogin = LoginItem.isEnabled
+                    }
+                }
+            Text("Autopilot rules and alerts run only while Marmot is open.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let loginItemError {
+                Text(loginItemError)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             Group {
                 Toggle("Alert when new startup items appear", isOn: $sentinelEnabled)
                     .onChange(of: sentinelEnabled) { _, on in
@@ -134,7 +177,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding()
+        .formStyle(.grouped)
     }
 
     /// Theme swatches — every theme is multi-colored (never monochrome).
@@ -238,12 +281,22 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
                 Button("Add") {
                     let path = SafetyRules.normalize(newPurgePath)
-                    guard !path.isEmpty, !purgePaths.contains(path) else { return }
+                    if let reason = SafetyRules.purgeRootRejectionReason(path) {
+                        purgeRejectReason = reason
+                        return
+                    }
+                    guard !purgePaths.contains(path) else { return }
+                    purgeRejectReason = nil
                     purgePaths.append(path)
                     UserDefaults.standard.set(purgePaths, forKey: Prefs.purgePaths)
                     newPurgePath = ""
                 }
                 .disabled(newPurgePath.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let purgeRejectReason {
+                Text(purgeRejectReason)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
         }
         .padding()

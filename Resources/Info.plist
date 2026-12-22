@@ -28,9 +28,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>0.0.0</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>1</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
@@ -48,7 +48,7 @@
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Marmot uses administrator privileges only when you approve a maintenance task that requires them.</string>
+    <string>Marmot uses Automation to read your login items (System Events) and to move items to the Trash through Finder when needed.</string>
     <key>NSSupportsAutomaticTermination</key>
     <false/>
     <key>NSSupportsSuddenTermination</key>

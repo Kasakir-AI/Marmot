@@ -45,7 +45,7 @@ enum UninstallEngine {
     /// `FileSizer.size(of:)` + `withSize(_:)`.
     static func installedApps(computeSizes: Bool = false) -> [InstalledApp] {
         var apps: [InstalledApp] = []
-        var dirs = ["/Applications", home + "/Applications"]
+        var dirs = SafetyRules.appLocations
         // One level of vendor subfolders.
         for dir in dirs {
             for sub in CleanupScanner.children(of: dir)
@@ -115,12 +115,35 @@ enum UninstallEngine {
         return ChangePlan(title: "Reset \(app.name)", source: "Reset", items: items)
     }
 
+    /// Adds the quit step when the app is running, and a Time Capsule
+    /// archive when the user asked for one. Shared by Uninstaller and Unused Apps.
+    static func preparedPlan(_ plan: ChangePlan, app: InstalledApp,
+                             archiveDestination: URL?) -> ChangePlan {
+        var prefix: [ChangeItem] = []
+        if app.isRunning {
+            prefix.append(quitItem(for: app))
+        }
+        if let destination = archiveDestination {
+            let paths = [app.path] + plan.items
+                .filter { $0.action == .moveToTrash && $0.target != app.path }
+                .map(\.target)
+            prefix.append(ChangeItem(
+                target: timeCapsuleCommand(destination: destination.path, paths: paths),
+                action: .runCommand,
+                note: "Archives the app and all its data to \(destination.lastPathComponent) before anything is removed.",
+                group: PlanGroup.timeCapsule,
+                verifyArchive: destination.path))
+        }
+        guard !prefix.isEmpty else { return plan }
+        return ChangePlan(title: plan.title, source: plan.source, items: prefix + plan.items)
+    }
+
     /// Quit step used before uninstall/reset when the app is running.
     static func quitItem(for app: InstalledApp) -> ChangeItem {
         ChangeItem(
             // By bundle ID, not name: a display name that doesn't match the
             // .app file makes AppleScript pop a "Where is …?" picker.
-            target: "osascript -e " + Shell.quoted("tell application id \(Shell.appleScriptString(app.bundleID)) to quit"),
+            target: Shell.osascriptCommand(script: Shell.quitAppScript, arguments: [app.bundleID]),
             action: .runCommand,
             note: "Quits \(app.name) first so its files aren't in use.",
             group: PlanGroup.beforeStarting,
@@ -130,7 +153,6 @@ enum UninstallEngine {
     /// Remnants for an app that may or may not still be installed.
     static func remnants(bundleID: String, appName: String) -> [ChangeItem] {
         let id = bundleID
-        let idLower = id.lowercased()
         var items: [ChangeItem] = []
 
         let fileLocations: [(String, String, String)] = [
@@ -146,28 +168,22 @@ enum UninstallEngine {
             (home + "/Library/Preferences", "Preferences", "App preferences.")
         ]
 
-        func matches(_ name: String) -> Bool {
-            let n = name.lowercased()
-            let base = n.hasSuffix(".plist") ? String(n.dropLast(6)) : n
-            if base == idLower || base.hasPrefix(idLower + ".") { return true }
-            // Group containers are often "<team>.<bundleid>".
-            if base.hasSuffix("." + idLower) { return true }
-            // Exact app-name folder in Application Support (e.g. "Slack").
-            if base == appName.lowercased() { return true }
-            return false
-        }
-
         for (dir, group, why) in fileLocations {
             for path in CleanupScanner.children(of: dir) {
                 let name = (path as NSString).lastPathComponent
-                guard matches(name) else { continue }
-                let nameOnly = name.lowercased() == appName.lowercased()
+                guard let match = remnantMatch(name: name, bundleID: id, appName: appName, group: group) else { continue }
                 let size = FileSizer.size(of: path)
-                items.append(ChangeItem(
+                var item = ChangeItem(
                     target: path, action: .moveToTrash, sizeBytes: size,
-                    risk: nameOnly && group == "Application Support" ? .medium : .low,
-                    note: why + (nameOnly ? " Matched by app name — verify it belongs to this app." : ""),
-                    group: group))
+                    risk: match.nameOnly ? .medium : .low,
+                    note: why + (match.nameOnly ? " Matched by app name — verify it belongs to this app." : ""),
+                    group: group)
+                // Cache/log folders matched only by app name stay visible but
+                // are not pre-selected.
+                if match.nameOnly && (group == "Caches" || group == "Logs") {
+                    item.isSelected = false
+                }
+                items.append(item)
             }
         }
 
@@ -179,8 +195,8 @@ enum UninstallEngine {
         ]
         for (dir, group, action) in agentDirs {
             for path in CleanupScanner.children(of: dir) {
-                let name = ((path as NSString).lastPathComponent).lowercased()
-                guard name.hasPrefix(idLower) || name.contains(idLower) else { continue }
+                let name = (path as NSString).lastPathComponent
+                guard launchItemMatches(name: name, bundleID: id) else { continue }
                 if action == .runAdminCommand {
                     items.append(ChangeItem(
                         target: StartupEngine.systemItemRemovalCommand(for: path),
@@ -200,5 +216,59 @@ enum UninstallEngine {
         }
 
         return items.sorted { ($0.group, $1.sizeBytes) < ($1.group, $0.sizeBytes) }
+    }
+
+    struct RemnantMatch {
+        let nameOnly: Bool
+    }
+
+    /// Bundle-ID match in every remnant folder. An exact app-name folder
+    /// matches only in Application Support, plus Caches and Logs at medium
+    /// risk (those two are not auto-selected).
+    static func remnantMatch(name: String, bundleID: String, appName: String, group: String) -> RemnantMatch? {
+        let n = name.lowercased()
+        let idLower = bundleID.lowercased()
+        let base = n.hasSuffix(".plist") ? String(n.dropLast(6)) : n
+        if base == idLower || base.hasPrefix(idLower + ".") { return RemnantMatch(nameOnly: false) }
+        // Group containers are often "<team>.<bundleid>".
+        if base.hasSuffix("." + idLower) { return RemnantMatch(nameOnly: false) }
+        guard base == appName.lowercased() else { return nil }
+        if group == "Application Support" || group == "Caches" || group == "Logs" {
+            return RemnantMatch(nameOnly: true)
+        }
+        return nil
+    }
+
+    /// Launch agents and daemons must match the bundle ID on dot boundaries
+    /// and be `.plist` files, so a crafted filename cannot enter the admin command.
+    static func launchItemMatches(name: String, bundleID: String) -> Bool {
+        let n = name.lowercased()
+        guard n.hasSuffix(".plist") else { return false }
+        let id = bundleID.lowercased()
+        return n == id + ".plist" || n.hasPrefix(id + ".") || n.contains("." + id + ".")
+    }
+
+    /// Builds the Time Capsule archive command. An existing destination is
+    /// removed first so ditto never merges into an old zip.
+    static func timeCapsuleCommand(destination: String, paths: [String]) -> String {
+        let dest = Shell.quoted(destination)
+        if paths.count == 1, let only = paths.first {
+            return "rm -f \(dest) && /usr/bin/ditto -c -k --sequesterRsrc --keepParent \(Shell.quoted(only)) \(dest)"
+        }
+        // EXIT trap runs even when a later ditto fails, so a partial copy
+        // cannot leak a multi-GB staging folder. The zip itself is outside STAGE_ROOT.
+        var steps = [
+            "rm -f \(dest)",
+            "STAGE_ROOT=$(mktemp -d)",
+            "trap 'rm -rf \"$STAGE_ROOT\"' EXIT",
+            "STAGE=\"$STAGE_ROOT/Capsule\"",
+            "mkdir -p \"$STAGE\""
+        ]
+        for (index, path) in paths.enumerated() {
+            let name = (path as NSString).lastPathComponent
+            steps.append("/usr/bin/ditto \(Shell.quoted(path)) \"$STAGE\"/\(Shell.quoted("\(index)-\(name)"))")
+        }
+        steps.append("/usr/bin/ditto -c -k --sequesterRsrc --keepParent \"$STAGE\" \(dest)")
+        return steps.joined(separator: " && ")
     }
 }

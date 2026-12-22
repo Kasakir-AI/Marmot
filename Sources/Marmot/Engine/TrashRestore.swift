@@ -8,10 +8,10 @@ enum TrashRestore {
     static func restore(target: String, from: String) -> String? {
         let fm = FileManager.default
         let name = (target as NSString).lastPathComponent
-        guard fm.fileExists(atPath: from) else {
+        guard SafetyRules.itemExists(from) else {
             return "\(name) is no longer in the Trash — it may have been emptied."
         }
-        guard !fm.fileExists(atPath: target) else {
+        guard !SafetyRules.itemExists(target) else {
             return "Something already exists at the original location of \(name)."
         }
         do {

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case dashboard = "Dashboard"
@@ -76,6 +77,7 @@ struct MainWindow: View {
     @State var selection: SidebarSection?
     @State var showPalette = false
     @State private var dropTargeted = false
+    @State private var dropIsApp = false
     @State private var toast: FreedToast?
     @State private var showWhatsNew = false
     @EnvironmentObject var stats: StatsSampler
@@ -149,7 +151,6 @@ struct MainWindow: View {
             case .history: HistoryView()
             case .settings:
                 SettingsView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -166,9 +167,8 @@ struct MainWindow: View {
                 rememberSection(newValue)
             }
             .overlay { paletteOverlay }
-            .overlay { if dropTargeted { DropTargetOverlay() } }
+            .overlay { if dropTargeted && dropIsApp { DropTargetOverlay() } }
             .overlay(alignment: .bottom) { toastOverlay }
-            .task(id: toast?.id) { await autoDismissToast() }
     }
 
     /// Sheets and the first-run / post-update checks.
@@ -199,6 +199,9 @@ struct MainWindow: View {
                 showFreedToast(note)
             }
             .onDrop(of: [.fileURL], isTargeted: $dropTargeted, perform: handleDrop)
+            .onChange(of: dropTargeted) { _, targeted in
+                dropIsApp = targeted && Self.dragContainsApp()
+            }
     }
 
     // MARK: Stage pieces
@@ -265,15 +268,6 @@ struct MainWindow: View {
         withAnimation(.easeOut(duration: 0.2)) { toast = nil }
     }
 
-    /// Toasts dismiss themselves after a few seconds.
-    private func autoDismissToast() async {
-        guard toast != nil else { return }
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        if !Task.isCancelled {
-            withAnimation(.easeOut(duration: 0.25)) { toast = nil }
-        }
-    }
-
     private func openDroppedApp(_ note: Notification) {
         guard let path = note.userInfo?["appPath"] as? String else { return }
         selection = .uninstall
@@ -312,6 +306,13 @@ struct MainWindow: View {
         return handled
     }
 
+    /// True when the current drag pasteboard holds at least one .app bundle.
+    static func dragContainsApp() -> Bool {
+        let pasteboard = NSPasteboard(name: .drag)
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+        return urls.contains { $0.pathExtension == "app" }
+    }
+
     /// Posts the dropped-app intent for any .app bundle.
     private static func announceDroppedApp(_ url: URL?) {
         guard let url else { return }
@@ -323,18 +324,18 @@ struct MainWindow: View {
         }
     }
 
-    /// CleanMyMac-style row: white glyph on the module's pastel squircle.
+    /// Module row: glyph color follows the tile fill so Sorbet yellow stays readable.
     private func sidebarRow(_ section: SidebarSection) -> some View {
         Label {
             Text(section.rawValue)
         } icon: {
             Image(systemName: section.icon)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Contrast.labelColor(on: Theme.color(for: section)))
                 .frame(width: 21, height: 21)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Theme.color(for: section).gradient)
+                        .fill(Theme.color(for: section))
                 )
         }
         .tag(section)

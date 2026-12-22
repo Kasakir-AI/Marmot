@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// First-run walkthrough: what Marmot is, how preview-first works, and the
-/// one permission worth granting (Full Disk Access).
+/// permissions worth granting.
 struct OnboardingView: View {
 
     var onDone: () -> Void
@@ -15,7 +15,7 @@ struct OnboardingView: View {
             Divider()
             footer
         }
-        .frame(width: 520, height: 420)
+        .frame(width: 520, height: 480)
     }
 
     @ViewBuilder
@@ -34,25 +34,19 @@ struct OnboardingView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
             if page == 2 {
-                Button {
-                    Permissions.openFullDiskAccessSettings()
-                } label: {
-                    Label("Open Full Disk Access Settings", systemImage: "lock.open")
+                ScrollView {
+                    PermissionsChecklist()
+                        .frame(maxWidth: 440)
                 }
-                .buttonStyle(.borderedProminent)
-                // Live status — refreshes when the user returns from Settings.
-                HStack(spacing: 6) {
-                    Image(systemName: fdaGranted ? "checkmark.circle.fill" : "circle.dashed")
-                        .foregroundStyle(fdaGranted ? .green : .secondary)
-                    Text(fdaGranted
-                         ? "Granted — you're all set (relaunch Marmot to apply)"
-                         : "Not granted yet — optional, but recommended")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .frame(maxHeight: 220)
                 .onReceive(NotificationCenter.default.publisher(
                     for: NSApplication.didBecomeActiveNotification)) { _ in
                     fdaGranted = Permissions.hasFullDiskAccess
+                }
+                if fdaGranted {
+                    Text("Full Disk Access is already granted.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -97,20 +91,15 @@ struct OnboardingView: View {
     private let pages: [Page] = [
         Page(icon: "sparkles",
              title: "Welcome to Marmot",
-             message: "Clean, uninstall, analyze, maintain, and monitor your Mac — free and open source. Marmot never deletes anything without showing you exactly what will change first."),
+             message: "Clean, uninstall, analyze, maintain, and monitor your Mac — free and open source. "
+                + "Marmot never deletes anything without showing you exactly what will change first."),
         Page(icon: "eye",
              title: "Preview first. Always.",
-             message: "Every action produces a Change Plan you can review item by item. Use Dry Run to simulate the whole thing — nothing on disk is touched — and files go to the Trash so they stay recoverable."),
+             message: "Every action produces a Change Plan you can review item by item. "
+                + "Use Dry Run to simulate the whole thing — nothing on disk is touched — "
+                + "and files go to the Trash so they stay recoverable."),
         Page(icon: "lock.shield",
-             title: "One permission worth granting",
-             message: "Full Disk Access lets Marmot's scanners see protected areas like Mail data "
-                + "and other apps' containers. Without it nothing breaks — those spots are just "
-                + "skipped. Add Marmot to the list, then relaunch.")
+             title: "Permissions worth granting",
+             message: "These are optional. Without them nothing breaks — some spots are just skipped. You can change them later in Settings.")
     ]
-
-    private func openFullDiskAccessSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
-    }
 }

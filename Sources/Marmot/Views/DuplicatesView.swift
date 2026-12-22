@@ -110,6 +110,7 @@ struct DuplicatesView: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+            .accessibilityLabel("Include \(group.files.first?.name ?? "duplicate group")")
 
             Image(systemName: "doc.on.doc")
                 .foregroundStyle(.tint)
@@ -144,6 +145,7 @@ struct DuplicatesView: View {
             }
             .buttonStyle(.plain)
             .help("Keep this copy")
+            .accessibilityLabel(isKeeper ? "Keeping \(file.name)" : "Keep \(file.name)")
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
@@ -168,10 +170,12 @@ struct DuplicatesView: View {
             }
             .controlSize(.small)
             .help("Quick Look this copy before deciding which to keep")
+            .accessibilityLabel("Peek at \(file.name)")
             Button("Reveal") {
                 NSWorkspace.shared.selectFile(file.path, inFileViewerRootedAtPath: "")
             }
             .controlSize(.small)
+            .accessibilityLabel("Reveal \(file.name) in Finder")
         }
         .padding(.leading, 24)
         .opacity(isKeeper ? 1 : 0.8)

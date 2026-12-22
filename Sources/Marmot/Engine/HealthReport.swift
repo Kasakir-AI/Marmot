@@ -70,7 +70,7 @@ struct HealthReport {
             reading: thermalReading, penalty: thermalPenalty))
 
         if batteryPresent {
-            let healthy = batteryHealth == "Good" || batteryHealth == "—"
+            let healthy = batteryHealth == "Good" || batteryHealth == "Normal" || batteryHealth == "—"
             factors.append(HealthFactor(
                 id: "battery", name: "Battery",
                 reading: batteryHealth,

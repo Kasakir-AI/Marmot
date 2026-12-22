@@ -334,6 +334,9 @@ if ! step_done build; then
     swift build -c release > .build/preflight-build.log 2>&1 \
         || die "The app doesn't build. Details: .build/preflight-build.log"
     ok "The app builds"
+    swift test > .build/preflight-test.log 2>&1 \
+        || die "The tests failed. Details: .build/preflight-test.log"
+    ok "The tests pass"
 fi
 
 # Test-sign a scratch file, so a missing key stops us here and not halfway.
@@ -434,8 +437,7 @@ open("Makefile", "w").write(s)
 PY
         git commit -q -am "Bump version to $NEW"
     fi
-    git push -q origin main   # safe: the appcast is unchanged, nobody is offered anything
-    ok "Committed and pushed"
+    ok "Committed (not pushed yet)"
 }
 
 do_build() {

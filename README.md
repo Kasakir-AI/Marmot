@@ -41,24 +41,26 @@ Right before removal, every path is checked again against protected areas (Docum
 
 **Clean**
 - **Cleanup:** caches, logs, browser caches, developer junk (Xcode, npm, Homebrew and more), leftovers from deleted apps, old installers, stale build folders
-- **Autopilot:** cleaning rules that run on a schedule, like "browser caches weekly"
+- **Autopilot:** cleaning rules that run on a schedule, like "browser caches weekly". Rules run while Marmot is open; turn on **Open at Login** in Settings to keep them going
 - **Duplicates:** files with identical content; you choose which copy to keep
 - **Big Files:** files over 100 MB, filterable by size and age
 
 **Apps**
-- **Uninstaller:** removes an app and its preferences, caches, containers and launch agents. Drag an app onto the window or Dock icon to start. **Reset** clears an app's data without removing it, and **Time Capsule** zips everything up first so you can undo an uninstall later.
+- **Uninstaller:** removes an app and its preferences, caches, containers and launch agents, from `/Applications` or your own `~/Applications` folder. Drag an app onto the window or Dock icon to start. **Reset** clears an app's data without removing it, and **Time Capsule** zips everything up first so you can undo an uninstall later.
 - **Unused Apps:** apps you haven't opened in 3, 6 or 12 months
 - **App Updates:** outdated apps from Homebrew, Sparkle and the App Store, with optional background checks
 
 **System**
 - **Disk Map:** a treemap of your disk that shows which folders grew since the last scan, and a timeline of how they changed
-- **Startup Items:** login items, launch agents and daemons explained, with a notification when a new one appears
+- **Startup Items:** login items, launch agents and daemons explained, with a notification when a new one appears. Disable a launch agent without deleting it, and turn it back on later
 - **Maintenance:** flush DNS, rebuild Spotlight, thin Time Machine snapshots and more, each showing its exact command first
 - **Live Status:** CPU, GPU, memory, disk, network and battery, a speed test, and a health score that shows what each factor costs
 - **Menu bar:** live CPU usage, with a mini dashboard when you click it
-- **History:** everything Marmot did, including dry runs, with one-click restore
+- **History:** everything Marmot did, including dry runs, grouped by run and searchable. Restore one file or a whole clean in one click
 
-Press ⌘K for the command palette (try "uninstall slack" or "files over 2gb") and ⌘1–9 to switch tools. There are five color themes in Settings.
+Long scans and cleanups show their progress and can be cancelled. Settings has a **Permissions** checklist that shows which macOS permissions Marmot has (Full Disk Access, App Management, Automation, Notifications) and opens the right System Settings page for each.
+
+Press ⌘K for the command palette (try "uninstall slack" or "files over 2gb", then use the arrow keys) and ⌘1–9 to switch between the first nine tools. There are five color themes in Settings.
 
 ## How it compares
 

@@ -122,6 +122,7 @@ struct TimeTravelView: View {
 private struct DiffTreemap: View {
     let sizes: [String: Int64]
     let previous: [String: Int64]?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -149,8 +150,10 @@ private struct DiffTreemap: View {
     private func cellView(_ cell: TreemapLayout.Cell, index: Int) -> some View {
         let change = delta(for: cell.node.name)
         let magnitude = min(0.55, Double(abs(change)) / Double(max(cell.node.sizeBytes, 1)))
+        let fill = Palette.color(for: index)
+        let label = Contrast.labelColor(on: fill, opacity: 0.94, darkMode: scheme == .dark)
         return RoundedRectangle(cornerRadius: 3)
-            .fill(Palette.color(for: index).opacity(0.5))
+            .fill(fill.opacity(0.94))
             .overlay(
                 RoundedRectangle(cornerRadius: 3)
                     .fill(change > 0 ? Color.pink.opacity(magnitude)
@@ -168,10 +171,9 @@ private struct DiffTreemap: View {
                             .lineLimit(1)
                         Text(ByteFormat.string(cell.node.sizeBytes))
                             .font(.system(size: 9).monospacedDigit())
-                            .opacity(0.75)
                     }
                     .padding(4)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(label)
                 }
             }
             .help(changeHelp(cell.node.name, size: cell.node.sizeBytes, change: change))

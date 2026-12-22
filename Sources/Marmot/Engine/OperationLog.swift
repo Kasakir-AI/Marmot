@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Append-only JSONL log of everything Marmot did (or would have done in a dry
 /// run). Mirrors `mo history`. Stored in ~/Library/Application Support/Marmot/.
@@ -13,12 +14,15 @@ struct LogEntry: Codable, Identifiable {
     let outcome: String
     /// Trash destination for restorable items (absent in older log entries).
     var trashedTo: String? = nil
+    /// Shared by every item of one plan apply. Absent in older log lines.
+    var runID: String? = nil
 }
 
 final class OperationLog {
     static let shared = OperationLog()
 
     private let queue = DispatchQueue(label: "marmot.oplog")
+    private let logger = Logger(subsystem: "dev.marmot.app", category: "OperationLog")
     /// Internal (not private) so tests can point the log at a scratch file
     /// instead of the user's real History.
     var fileURL: URL
@@ -38,7 +42,8 @@ final class OperationLog {
     /// executor moves on. If Marmot crashes or is quit mid-plan, History
     /// still lists every item already moved, with where it went in the
     /// Trash, so each one can be restored.
-    func append(_ r: ItemResult, source: String, dryRun: Bool, date: Date = Date()) {
+    func append(_ r: ItemResult, source: String, dryRun: Bool, date: Date = Date(),
+                runID: String? = nil) {
         queue.sync {
             self.rotateIfNeeded()
             let encoder = JSONEncoder()
@@ -51,29 +56,40 @@ final class OperationLog {
                 target: r.item.target,
                 sizeBytes: r.item.sizeBytes,
                 outcome: r.outcome.rawValue,
-                trashedTo: r.trashedTo
+                trashedTo: r.trashedTo,
+                runID: runID
             )
-            guard let data = try? encoder.encode(entry) else { return }
+            guard let data = try? encoder.encode(entry) else {
+                self.logger.error("Could not encode a history entry.")
+                return
+            }
             var line = data
             line.append(0x0A) // newline
-            if let handle = try? FileHandle(forWritingTo: self.fileURL) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: line)
-            } else {
-                try? line.write(to: self.fileURL)
+            do {
+                if FileManager.default.fileExists(atPath: self.fileURL.path) {
+                    let handle = try FileHandle(forWritingTo: self.fileURL)
+                    defer { try? handle.close() }
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: line)
+                } else {
+                    try line.write(to: self.fileURL)
+                }
+            } catch {
+                self.logger.error("Could not write history: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
     func readAll() -> [LogEntry] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let text = String(data: data, encoding: .utf8) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return Array(text.split(separator: "\n").compactMap { line in
-            try? decoder.decode(LogEntry.self, from: Data(line.utf8))
-        }.reversed())
+        queue.sync {
+            guard let data = try? Data(contentsOf: fileURL),
+                  let text = String(data: data, encoding: .utf8) else { return [] }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return Array(text.split(separator: "\n").compactMap { line in
+                try? decoder.decode(LogEntry.self, from: Data(line.utf8))
+            }.reversed())
+        }
     }
 
     func clear() {

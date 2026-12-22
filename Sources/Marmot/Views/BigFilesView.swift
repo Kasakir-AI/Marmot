@@ -35,12 +35,26 @@ struct BigFilesView: View {
                 scanningState
             } else if !model.scannedOnce {
                 startState
-            } else if filtered.isEmpty {
-                EmptyState(icon: "externaldrive",
-                           title: "No files match",
-                           message: "Nothing this large (or this old) outside of app bundles and cloud folders. Try lowering the filters.")
             } else {
-                fileTable
+                VStack(spacing: 0) {
+                    if model.partial {
+                        Label("Scan cancelled, results are partial.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                        Divider()
+                    }
+                    if filtered.isEmpty {
+                        EmptyState(icon: "externaldrive",
+                                   title: "No files match",
+                                   message: "Nothing this large (or this old) outside of app bundles and cloud folders. Try lowering the filters.")
+                    } else {
+                        fileTable
+                    }
+                }
             }
         }
         .toolbar { toolbarContent }

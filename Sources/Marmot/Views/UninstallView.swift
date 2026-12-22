@@ -150,12 +150,9 @@ struct UninstallView: View {
                       : UninstallEngine.uninstallPlan(for: app)
             }.value
 
-            var prefix: [ChangeItem] = []
-            if app.isRunning {
-                prefix.append(UninstallEngine.quitItem(for: app))
-            }
             // Time Capsule: archive the app and its data first, so the
             // uninstall stays reversible even after the Trash empties.
+            var archive: URL?
             if !reset && timeCapsule {
                 // Cancelling the Save panel cancels the uninstall. Going
                 // ahead without the backup the user asked for would be a
@@ -164,20 +161,9 @@ struct UninstallView: View {
                     buildingPlan = false
                     return
                 }
-                let paths = [app.path] + plan.items
-                    .filter { $0.action == .moveToTrash && $0.target != app.path }
-                    .map(\.target)
-                let quoted = paths.map { Shell.quoted($0) }.joined(separator: " ")
-                prefix.append(ChangeItem(
-                    target: "/usr/bin/zip -qry \(Shell.quoted(destination.path)) \(quoted)",
-                    action: .runCommand,
-                    note: "Archives the app and all its data to \(destination.lastPathComponent) before anything is removed.",
-                    group: PlanGroup.timeCapsule,
-                    verifyArchive: destination.path))
+                archive = destination
             }
-            if !prefix.isEmpty {
-                plan = ChangePlan(title: plan.title, source: plan.source, items: prefix + plan.items)
-            }
+            plan = UninstallEngine.preparedPlan(plan, app: app, archiveDestination: archive)
             buildingPlan = false
             activePlan = plan
         }

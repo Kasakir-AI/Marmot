@@ -54,7 +54,7 @@ struct DiskMapView: View {
         }
         .toolbar { toolbarContent }
         .sheet(item: $activePlan) { plan in
-            PlanPreviewView(plan: plan, allowPurgeRoots: true) { result in
+            PlanPreviewView(plan: plan, allowPurgeRoots: true, allowUserFiles: true) { result in
                 activePlan = nil
                 if let r = result, !r.dryRun { model.startScan() }
             }
@@ -259,7 +259,18 @@ struct DiskMapView: View {
     }
 
     private func proposeDeletePath(_ path: String, size: Int64) {
-        let safe = SafetyRules.isSafeToRemove(path, allowPurgeRoots: true)
+        let ordinary = SafetyRules.isSafeToRemove(path, allowPurgeRoots: true)
+        let allowed = SafetyRules.isSafeToRemove(path, allowPurgeRoots: true, allowUserFiles: true)
+        let note: String
+        if !allowed {
+            note = "This path is protected (for example a Mail or Photos library) and will be skipped. "
+                + "The result will say why. Remove it manually in Finder if you are sure."
+        } else if !ordinary {
+            note = "This is in your personal folders. It is high-risk and starts unchecked. "
+                + "If you include it, it moves to the Trash and stays recoverable until you empty it."
+        } else {
+            note = "Moves to Trash — recoverable until you empty it."
+        }
         activePlan = ChangePlan(
             title: "Remove \((path as NSString).lastPathComponent)",
             source: "Disk Map",
@@ -267,10 +278,8 @@ struct DiskMapView: View {
                 target: path,
                 action: .moveToTrash,
                 sizeBytes: size,
-                risk: safe ? .medium : .high,
-                note: safe
-                    ? "Moves to Trash — recoverable until you empty it."
-                    : "This path is outside Marmot's safe-removal zones and will be skipped by the safety gate. Remove it manually in Finder if you are sure.",
+                risk: ordinary ? .medium : .high,
+                note: note,
                 group: "Disk Map")])
     }
 }

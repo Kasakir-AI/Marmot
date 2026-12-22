@@ -62,6 +62,7 @@ extension ItemOutcome {
         case .skippedAfterFailure: return "forward.end.fill"
         case .coveredByParent: return "folder.fill"
         case .failed: return "xmark.circle.fill"
+        case .cancelled: return "stop.circle"
         }
     }
 
@@ -69,7 +70,7 @@ extension ItemOutcome {
         switch self {
         case .done: return .green
         case .wouldRemove, .wouldRun: return .blue
-        case .skippedUnsafe, .skippedWhitelisted, .skippedAfterFailure: return .orange
+        case .skippedUnsafe, .skippedWhitelisted, .skippedAfterFailure, .cancelled: return .orange
         case .failed: return .red
         case .coveredByParent: return .secondary
         }

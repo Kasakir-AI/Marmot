@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Darwin
 
 /// Executes a ChangePlan. In dry-run mode nothing is touched; every item is
 /// reported as "would remove"/"would run". In real mode files go to the Trash
@@ -7,23 +8,30 @@ import AppKit
 /// SafetyRules immediately before removal.
 final class PlanExecutor {
 
+    /// Blocking file and process work runs here so it never sits on the
+    /// Swift cooperative pool.
+    private static let workQueue = DispatchQueue(label: "marmot.executor", qos: .userInitiated)
+
     static func execute(_ plan: ChangePlan,
                         dryRun: Bool,
                         allowPurgeRoots: Bool = false,
                         allowUserFiles: Bool = false,
                         extraRoots: [String] = [],
-                        progress: ((Double, String) -> Void)? = nil) async -> ExecutionResult {
+                        progress: ((Double, String) -> Void)? = nil,
+                        isCancelled: @escaping () -> Bool = { Task.isCancelled }) async -> ExecutionResult {
         // Parents before children, so a nested target is recognised as
         // already handled instead of failing with "No longer exists".
         let items = TargetOverlap.executionOrder(plan.selectedItems)
         var handled = Set<String>() // file targets removed (or that would be) this run
         var results: [ItemResult] = []
         results.reserveCapacity(items.count)
+        var permissionFailed = Set<UUID>()
+        let runID = UUID().uuidString
         // Every result is logged the moment it exists (write-ahead), not
         // once at the end, so a crash mid-plan never loses an Undo record.
         func add(_ result: ItemResult) {
             results.append(result)
-            OperationLog.shared.append(result, source: plan.source, dryRun: dryRun)
+            OperationLog.shared.append(result, source: plan.source, dryRun: dryRun, runID: runID)
         }
 
         // Set when a prerequisite step (quit the app, Time Capsule archive)
@@ -43,6 +51,13 @@ final class PlanExecutor {
         }
 
         for (index, item) in items.enumerated() {
+            if isCancelled() {
+                for remaining in items[index...] {
+                    add(ItemResult(item: remaining, outcome: .cancelled,
+                                   detail: "Not run because the plan was cancelled."))
+                }
+                break
+            }
             progress?(Double(index) / Double(max(items.count, 1)), item.displayName)
             if let group = failedPrerequisite {
                 add(ItemResult(item: item, outcome: .skippedAfterFailure,
@@ -57,46 +72,121 @@ final class PlanExecutor {
                     continue
                 }
             }
-            let result = await executeItem(item, dryRun: dryRun,
-                                           allowPurgeRoots: allowPurgeRoots,
-                                           allowUserFiles: allowUserFiles,
-                                           extraRoots: extraRoots)
-            add(result)
-            if TargetOverlap.isFileAction(item), result.outcome == .done || result.outcome == .wouldRemove {
+            let executed = await executeItem(item, dryRun: dryRun,
+                                             allowPurgeRoots: allowPurgeRoots,
+                                             allowUserFiles: allowUserFiles,
+                                             extraRoots: extraRoots)
+            add(executed.result)
+            if executed.permissionError { permissionFailed.insert(executed.result.id) }
+            if TargetOverlap.isFileAction(item), executed.result.outcome == .done || executed.result.outcome == .wouldRemove {
                 handled.insert(TargetOverlap.key(item))
             }
-            if !dryRun, result.outcome == .failed, PlanGroup.prerequisites.contains(item.group) {
+            if !dryRun, executed.result.outcome == .failed, PlanGroup.prerequisites.contains(item.group) {
                 failedPrerequisite = item.group
             }
+        }
+
+        if !dryRun {
+            await retryContainerFailures(results: &results,
+                                         permissionFailed: permissionFailed,
+                                         allowPurgeRoots: allowPurgeRoots,
+                                         allowUserFiles: allowUserFiles,
+                                         extraRoots: extraRoots,
+                                         isCancelled: isCancelled,
+                                         source: plan.source,
+                                         runID: runID)
         }
         progress?(1.0, "Finished")
 
         return ExecutionResult(planTitle: plan.title, dryRun: dryRun, results: results)
     }
 
+    /// True when a container leftover failed with a permission error in the
+    /// same run that trashed an app bundle. Those often succeed a moment later.
+    static func shouldRetryContainerFailure(path: String,
+                                            permissionError: Bool,
+                                            removedAppBundle: Bool) -> Bool {
+        guard permissionError, removedAppBundle else { return false }
+        let home = SafetyRules.home
+        let n = SafetyRules.normalize(path)
+        return n.hasPrefix(home + "/Library/Containers/")
+            || n.hasPrefix(home + "/Library/Group Containers/")
+    }
+
+    /// Seconds to wait before retry 1, 2, and 3.
+    static let containerRetryDelays: [TimeInterval] = [1, 2, 3]
+
+    private static func retryContainerFailures(results: inout [ItemResult],
+                                               permissionFailed: Set<UUID>,
+                                               allowPurgeRoots: Bool,
+                                               allowUserFiles: Bool,
+                                               extraRoots: [String],
+                                               isCancelled: () -> Bool,
+                                               source: String,
+                                               runID: String) async {
+        let removedApp = results.contains {
+            $0.outcome == .done && isAppBundle($0.item.target)
+        }
+        for index in results.indices {
+            let current = results[index]
+            guard current.outcome == .failed,
+                  shouldRetryContainerFailure(path: current.item.target,
+                                              permissionError: permissionFailed.contains(current.id),
+                                              removedAppBundle: removedApp) else { continue }
+            var latest = current
+            for delay in containerRetryDelays {
+                if isCancelled() { break }
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if isCancelled() { break }
+                let executed = await executeItem(latest.item, dryRun: false,
+                                                 allowPurgeRoots: allowPurgeRoots,
+                                                 allowUserFiles: allowUserFiles,
+                                                 extraRoots: extraRoots)
+                latest = executed.result
+                results[index] = latest
+                OperationLog.shared.append(latest, source: source, dryRun: false, runID: runID)
+                if latest.outcome != .failed { break }
+                if !executed.permissionError { break }
+            }
+        }
+    }
+
     private static func executeItem(_ item: ChangeItem,
                                     dryRun: Bool,
                                     allowPurgeRoots: Bool,
                                     allowUserFiles: Bool,
-                                    extraRoots: [String]) async -> ItemResult {
+                                    extraRoots: [String]) async -> (result: ItemResult, permissionError: Bool) {
         switch item.action {
         case .moveToTrash, .deletePermanently:
-            return removeFile(item, dryRun: dryRun,
-                              allowPurgeRoots: allowPurgeRoots,
-                              allowUserFiles: allowUserFiles,
-                              extraRoots: extraRoots)
+            return await runBlocking {
+                removeFile(item, dryRun: dryRun,
+                           allowPurgeRoots: allowPurgeRoots,
+                           allowUserFiles: allowUserFiles,
+                           extraRoots: extraRoots)
+            }
         case .runCommand, .runAdminCommand:
-            let result = runCommand(item, dryRun: dryRun)
-            guard !dryRun, result.outcome == .done else { return result }
+            let result = await runBlocking { runCommand(item, dryRun: dryRun) }
+            guard !dryRun, result.outcome == .done else { return (result, false) }
             if let bundleID = item.waitForExitOf, !(await waitForExit(bundleID: bundleID)) {
-                return ItemResult(item: item, outcome: .failed,
-                                  detail: "The app is still open (it may be asking to save changes). "
-                                        + "Quit it yourself, then run the plan again.")
+                return (ItemResult(item: item, outcome: .failed,
+                                   detail: "The app is still open (it may be asking to save changes). "
+                                         + "Quit it yourself, then run the plan again."), false)
             }
-            if let archive = item.verifyArchive, let problem = archiveProblem(archive) {
-                return ItemResult(item: item, outcome: .failed, detail: problem)
+            if let archive = item.verifyArchive {
+                let problem = await runBlocking { archiveProblem(archive) }
+                if let problem {
+                    return (ItemResult(item: item, outcome: .failed, detail: problem), false)
+                }
             }
-            return result
+            return (result, false)
+        }
+    }
+
+    private static func runBlocking<T>(_ body: @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            workQueue.async {
+                continuation.resume(returning: body())
+            }
         }
     }
 
@@ -129,40 +219,44 @@ final class PlanExecutor {
                                    dryRun: Bool,
                                    allowPurgeRoots: Bool,
                                    allowUserFiles: Bool,
-                                   extraRoots: [String]) -> ItemResult {
+                                   extraRoots: [String]) -> (result: ItemResult, permissionError: Bool) {
         let path = item.target
 
+        if item.action == .deletePermanently && allowUserFiles {
+            return (ItemResult(item: item, outcome: .skippedUnsafe,
+                               detail: "Permanent deletion is not allowed for user files; use the Trash."), false)
+        }
         if SafetyRules.isWhitelisted(path) {
-            return ItemResult(item: item, outcome: .skippedWhitelisted)
+            return (ItemResult(item: item, outcome: .skippedWhitelisted), false)
         }
         if let inner = SafetyRules.whitelistedDescendant(of: path) {
-            return ItemResult(item: item, outcome: .skippedWhitelisted,
-                              detail: "Contains a protected path (\(inner)), so the whole folder was left in place.")
+            return (ItemResult(item: item, outcome: .skippedWhitelisted,
+                               detail: "Contains a protected path (\(inner)), so the whole folder was left in place."), false)
         }
         guard SafetyRules.isSafeToRemove(path, allowPurgeRoots: allowPurgeRoots,
                                          allowUserFiles: allowUserFiles,
                                          extraRoots: extraRoots) else {
-            return ItemResult(item: item, outcome: .skippedUnsafe,
-                              detail: "Path failed safety validation and was not touched.")
+            return (ItemResult(item: item, outcome: .skippedUnsafe,
+                               detail: "Path failed safety validation and was not touched."), false)
         }
-        guard FileManager.default.fileExists(atPath: path) else {
-            return ItemResult(item: item, outcome: .failed, detail: "No longer exists.")
+        guard SafetyRules.itemExists(path) else {
+            return (ItemResult(item: item, outcome: .failed, detail: "No longer exists."), false)
         }
         // Duplicates: the scan samples large files, so confirm the full
         // contents match the kept copy (and that it is still there) before
         // removing anything.
         if let keeper = item.verifyIdenticalTo {
-            guard FileManager.default.fileExists(atPath: keeper) else {
-                return ItemResult(item: item, outcome: .skippedUnsafe,
-                                  detail: "The kept copy is gone, so this copy was left in place.")
+            guard SafetyRules.itemExists(keeper) else {
+                return (ItemResult(item: item, outcome: .skippedUnsafe,
+                                   detail: "The kept copy is gone, so this copy was left in place."), false)
             }
             guard DuplicateEngine.filesAreIdentical(path, keeper) else {
-                return ItemResult(item: item, outcome: .skippedUnsafe,
-                                  detail: "Not identical to the kept copy after a full check, so it was left in place.")
+                return (ItemResult(item: item, outcome: .skippedUnsafe,
+                                   detail: "Not identical to the kept copy after a full check, so it was left in place."), false)
             }
         }
         if dryRun {
-            return ItemResult(item: item, outcome: .wouldRemove)
+            return (ItemResult(item: item, outcome: .wouldRemove), false)
         }
 
         let url = URL(fileURLWithPath: path)
@@ -170,15 +264,16 @@ final class PlanExecutor {
             if item.action == .moveToTrash {
                 var trashed: NSURL?
                 try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
-                return ItemResult(item: item, outcome: .done, detail: "Moved to Trash.",
-                                  trashedTo: trashed?.path)
+                return (ItemResult(item: item, outcome: .done, detail: "Moved to Trash.",
+                                   trashedTo: trashed?.path), false)
             } else {
                 try FileManager.default.removeItem(at: url)
-                return ItemResult(item: item, outcome: .done, detail: "Deleted.")
+                return (ItemResult(item: item, outcome: .done, detail: "Deleted."), false)
             }
         } catch {
+            let permission = isPermissionError(error)
             guard item.action == .moveToTrash else {
-                return ItemResult(item: item, outcome: .failed, detail: error.localizedDescription)
+                return (ItemResult(item: item, outcome: .failed, detail: error.localizedDescription), permission)
             }
 
             // A permission error on an item inside the user's own home is a
@@ -186,10 +281,18 @@ final class PlanExecutor {
             // same restriction, so asking it only produces a jarring "can't be
             // completed" modal and still fails. Skip Finder here and give the
             // one actionable instruction directly.
-            if isPermissionError(error) && isUnderHome(path) && !isAppBundle(path) {
-                return ItemResult(item: item, outcome: .failed,
-                                  detail: "Needs Full Disk Access. Grant it to Marmot in System Settings → "
-                                        + "Privacy & Security → Full Disk Access, relaunch Marmot, and re-run.")
+            if permission && isUnderHome(path) && !isAppBundle(path) {
+                return (ItemResult(item: item, outcome: .failed,
+                                   detail: "Needs Full Disk Access. Grant it to Marmot in System Settings → "
+                                         + "Privacy & Security → Full Disk Access, relaunch Marmot, and re-run."), true)
+            }
+
+            // Finder's `as alias` follows a leaf symlink; trash the link itself
+            // only through FileManager, never by asking Finder to resolve it.
+            if SafetyRules.isSymlink(path) {
+                let hint = failureHint(path: path, permissionError: permission, finderStderr: "")
+                return (ItemResult(item: item, outcome: .failed,
+                                   detail: error.localizedDescription + hint), permission)
             }
 
             // Root-owned items (e.g. apps installed by a package, or files in
@@ -200,18 +303,18 @@ final class PlanExecutor {
                 // Finder answers with the item's new home in the Trash; keep
                 // it so this item can be restored like any other.
                 let landed = finder.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                let trashedTo = landed.hasPrefix("/") && FileManager.default.fileExists(atPath: landed)
+                let trashedTo = landed.hasPrefix("/") && SafetyRules.itemExists(landed)
                     ? SafetyRules.normalize(landed) : nil
-                return ItemResult(item: item, outcome: .done,
-                                  detail: trashedTo == nil
-                                    ? "Moved to Trash via Finder. Restore it from the Trash in Finder."
-                                    : "Moved to Trash via Finder.",
-                                  trashedTo: trashedTo)
+                return (ItemResult(item: item, outcome: .done,
+                                   detail: trashedTo == nil
+                                     ? "Moved to Trash via Finder. Restore it from the Trash in Finder."
+                                     : "Moved to Trash via Finder.",
+                                   trashedTo: trashedTo), false)
             }
-            let hint = failureHint(path: path, permissionError: isPermissionError(error),
+            let hint = failureHint(path: path, permissionError: permission,
                                    finderStderr: finder.stderr)
-            return ItemResult(item: item, outcome: .failed,
-                              detail: (error.localizedDescription + hint))
+            return (ItemResult(item: item, outcome: .failed,
+                               detail: (error.localizedDescription + hint)), permission)
         }
     }
 
@@ -236,7 +339,7 @@ final class PlanExecutor {
 
     /// Sandboxed-container and TCC-protected paths surface as write/permission
     /// errors — the actionable cure is almost always Full Disk Access.
-    private static func isPermissionError(_ error: Error) -> Bool {
+    static func isPermissionError(_ error: Error) -> Bool {
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain &&
             (nsError.code == NSFileWriteNoPermissionError || nsError.code == NSFileReadNoPermissionError) {
@@ -253,18 +356,12 @@ final class PlanExecutor {
     /// Trash an item through Finder. Finder handles privileged items by
     /// showing the standard macOS admin prompt, and the result is a normal,
     /// recoverable Trash entry. Requires the one-time Automation permission.
+    static func finderTrashArguments(for path: String) -> [String] {
+        Shell.osascriptArguments(script: Shell.finderTrashScript, arguments: [path])
+    }
+
     private static func trashViaFinder(_ path: String) -> Shell.Output {
-        let escaped = path
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        // `delete` returns a reference to the item in the Trash; print its
-        // POSIX path so the caller can record where it went.
-        return Shell.run("/usr/bin/osascript", [
-            "-e", "tell application \"Finder\"",
-            "-e", "set trashedItem to delete (POSIX file \"\(escaped)\" as alias)",
-            "-e", "return POSIX path of (trashedItem as alias)",
-            "-e", "end tell"
-        ], timeout: 120)
+        Shell.run("/usr/bin/osascript", finderTrashArguments(for: path), timeout: 120)
     }
 
     private static func runCommand(_ item: ChangeItem, dryRun: Bool) -> ItemResult {

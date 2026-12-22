@@ -52,17 +52,20 @@ enum CleanupScanner {
         ]
     }
 
-    static func scan(categoryID: String) -> [ChangeItem] {
+    static func scan(categoryID: String,
+                     cancelled: CancelFlag? = nil,
+                     onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
+        if cancelled?.value == true { return [] }
         switch categoryID {
-        case "usercache": return scanUserCaches()
-        case "logs": return scanLogs()
-        case "browser": return scanBrowserCaches()
-        case "dev": return scanDeveloper()
-        case "appcache": return scanAppCaches()
-        case "orphans": return scanOrphans()
-        case "installers": return scanInstallers()
-        case "artifacts": return scanArtifacts()
-        case "trash": return scanTrash()
+        case "usercache": return scanUserCaches(cancelled: cancelled, onProgress: onProgress)
+        case "logs": return scanLogs(cancelled: cancelled, onProgress: onProgress)
+        case "browser": return scanBrowserCaches(cancelled: cancelled, onProgress: onProgress)
+        case "dev": return scanDeveloper(cancelled: cancelled, onProgress: onProgress)
+        case "appcache": return scanAppCaches(cancelled: cancelled, onProgress: onProgress)
+        case "orphans": return scanOrphans(cancelled: cancelled, onProgress: onProgress)
+        case "installers": return scanInstallers(cancelled: cancelled, onProgress: onProgress)
+        case "artifacts": return scanArtifacts(cancelled: cancelled, onProgress: onProgress)
+        case "trash": return scanTrash(cancelled: cancelled, onProgress: onProgress)
         default: return []
         }
     }
@@ -75,14 +78,19 @@ enum CleanupScanner {
 
     /// Sizes specs in parallel; keeps the ones that exist and meet the
     /// threshold, largest first.
-    static func buildItems(_ specs: [Spec], minSize: Int64) -> [ChangeItem] {
+    static func buildItems(_ specs: [Spec], minSize: Int64,
+                           cancelled: CancelFlag? = nil,
+                           onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         guard !specs.isEmpty else { return [] }
         var results = [ChangeItem?](repeating: nil, count: specs.count)
         results.withUnsafeMutableBufferPointer { buffer in
             DispatchQueue.concurrentPerform(iterations: specs.count) { index in
+                if cancelled?.value == true { return }
                 let spec = specs[index]
+                onProgress?(spec.path)
                 guard fm.fileExists(atPath: spec.path) else { return }
-                let size = FileSizer.size(of: spec.path)
+                let size = FileSizer.size(of: spec.path, cancelled: cancelled)
+                if cancelled?.value == true { return }
                 guard size >= minSize else { return }
                 buffer[index] = ChangeItem(target: spec.path, action: spec.action,
                                            sizeBytes: size, risk: spec.risk,
@@ -95,7 +103,8 @@ enum CleanupScanner {
 
     // MARK: - Categories
 
-    static func scanUserCaches() -> [ChangeItem] {
+    static func scanUserCaches(cancelled: CancelFlag? = nil,
+                               onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let skip: Set<String> = ["com.apple.aned", "com.apple.FaceTime", "CloudKit", "FamilyCircle"]
         let specs = children(of: home + "/Library/Caches").compactMap { path -> Spec? in
             let name = (path as NSString).lastPathComponent
@@ -104,18 +113,20 @@ enum CleanupScanner {
                         risk: name.hasPrefix("com.apple.") ? .medium : .low,
                         note: "Cache for \(name). Rebuilt automatically on next launch.")
         }
-        return buildItems(specs, minSize: 1024)
+        return buildItems(specs, minSize: 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
-    static func scanLogs() -> [ChangeItem] {
+    static func scanLogs(cancelled: CancelFlag? = nil,
+                         onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let specs = children(of: home + "/Library/Logs").map { path in
             Spec(path: path, group: "User Logs",
                  note: "Log data for \((path as NSString).lastPathComponent).")
         }
-        return buildItems(specs, minSize: 1024)
+        return buildItems(specs, minSize: 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
-    static func scanBrowserCaches() -> [ChangeItem] {
+    static func scanBrowserCaches(cancelled: CancelFlag? = nil,
+                                  onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let entries: [(String, String)] = [
             (home + "/Library/Caches/Google/Chrome", "Chrome"),
             (home + "/Library/Caches/com.apple.Safari", "Safari"),
@@ -129,10 +140,11 @@ enum CleanupScanner {
             Spec(path: path, group: "Browser Caches",
                  note: "\(browser) cache. History, bookmarks, cookies, and passwords are not affected.")
         }
-        return buildItems(specs, minSize: 1024)
+        return buildItems(specs, minSize: 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
-    static func scanDeveloper() -> [ChangeItem] {
+    static func scanDeveloper(cancelled: CancelFlag? = nil,
+                              onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         func dev(_ path: String, _ note: String,
                  risk: RiskLevel = .low, selected: Bool = true) -> Spec {
             Spec(path: home + path, group: "Developer", risk: risk, note: note, selected: selected)
@@ -154,10 +166,11 @@ enum CleanupScanner {
             dev("/Library/Caches/Homebrew", "Homebrew downloads. `brew` re-fetches as needed."),
             dev("/Library/Caches/go-build", "Go build cache.")
         ]
-        return buildItems(specs, minSize: 1024 * 1024)
+        return buildItems(specs, minSize: 1024 * 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
-    static func scanAppCaches() -> [ChangeItem] {
+    static func scanAppCaches(cancelled: CancelFlag? = nil,
+                              onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let entries: [(String, String)] = [
             (home + "/Library/Application Support/Spotify/PersistentCache", "Spotify streaming cache."),
             (home + "/Library/Application Support/Slack/Cache", "Slack cache."),
@@ -171,7 +184,7 @@ enum CleanupScanner {
             (home + "/Library/Application Support/Dropbox/Cache", "Dropbox cache.")
         ]
         let specs = entries.map { Spec(path: $0.0, group: "App Caches", note: $0.1) }
-        return buildItems(specs, minSize: 1024 * 1024)
+        return buildItems(specs, minSize: 1024 * 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
     /// Conservative orphan detection: reverse-DNS folders/plists whose bundle
@@ -200,7 +213,8 @@ enum CleanupScanner {
         }
     }
 
-    static func scanOrphans() -> [ChangeItem] {
+    static func scanOrphans(cancelled: CancelFlag? = nil,
+                            onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let installed = installedBundleIDs()
         let receipts = installerReceiptIDs()
         guard let bundleIDPattern = bundleIDRegex else { return [] }
@@ -244,7 +258,9 @@ enum CleanupScanner {
         ]
         var specs: [Spec] = []
         for (dir, group, risk) in locations {
+            if cancelled?.value == true { break }
             for path in children(of: dir) {
+                if cancelled?.value == true { break }
                 let name = (path as NSString).lastPathComponent
                 guard isOrphan(name) else { continue }
                 let id = owner(of: name)
@@ -257,7 +273,7 @@ enum CleanupScanner {
                                   selected: risk == .low))
             }
         }
-        return buildItems(specs, minSize: 4096)
+        return buildItems(specs, minSize: 4096, cancelled: cancelled, onProgress: onProgress)
     }
 
     /// True when Launch Services knows an app with this bundle ID, or with
@@ -301,7 +317,8 @@ enum CleanupScanner {
         return ids
     }
 
-    static func scanInstallers() -> [ChangeItem] {
+    static func scanInstallers(cancelled: CancelFlag? = nil,
+                               onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let exts: Set<String> = ["dmg", "pkg", "iso", "xip", "mpkg"]
         var specs: [Spec] = []
         for dir in [home + "/Downloads", home + "/Library/Caches/Homebrew/downloads"] {
@@ -319,16 +336,19 @@ enum CleanupScanner {
                                   selected: !isDiskImage))
             }
         }
-        return buildItems(specs, minSize: 1024 * 1024)
+        return buildItems(specs, minSize: 1024 * 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
-    static func scanArtifacts() -> [ChangeItem] {
+    static func scanArtifacts(cancelled: CancelFlag? = nil,
+                              onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let artifactNames: Set<String> = ["node_modules", "target", ".build", "dist", "build", "venv", ".venv", "Pods", ".next", ".nuxt"]
         let cutoff = Date().addingTimeInterval(-7 * 24 * 3600)
         var specs: [Spec] = []
 
         for root in SafetyRules.purgeRoots where fm.fileExists(atPath: root) {
+            if cancelled?.value == true { break }
             for project in children(of: root) {
+                if cancelled?.value == true { break }
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: project, isDirectory: &isDir), isDir.boolValue else { continue }
                 let recent = (FileSizer.modificationDate(project) ?? .distantPast) > cutoff
@@ -351,7 +371,7 @@ enum CleanupScanner {
                 }
             }
         }
-        return buildItems(specs, minSize: 10 * 1024 * 1024)
+        return buildItems(specs, minSize: 10 * 1024 * 1024, cancelled: cancelled, onProgress: onProgress)
     }
 
     /// Project files that produce each artifact folder.
@@ -378,12 +398,13 @@ enum CleanupScanner {
         return (artifactMarkers[name] ?? []).contains { siblings.contains($0) }
     }
 
-    static func scanTrash() -> [ChangeItem] {
+    static func scanTrash(cancelled: CancelFlag? = nil,
+                          onProgress: ((String) -> Void)? = nil) -> [ChangeItem] {
         let specs = children(of: home + "/.Trash").map {
             Spec(path: $0, group: "Trash", risk: .medium,
                  note: "Already in Trash. Removing is permanent.",
                  action: .deletePermanently)
         }
-        return buildItems(specs, minSize: 1)
+        return buildItems(specs, minSize: 1, cancelled: cancelled, onProgress: onProgress)
     }
 }

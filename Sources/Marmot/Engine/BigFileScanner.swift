@@ -20,7 +20,11 @@ final class BigFileScanner {
     /// thresholds and ages in memory so changing filters never rescans.
     static let floorSize: Int64 = 100 * 1024 * 1024
 
-    var isCancelled = false
+    private let cancelled = CancelFlag()
+    var isCancelled: Bool {
+        get { cancelled.value }
+        set { cancelled.value = newValue }
+    }
     var onProgress: ((String) -> Void)?
     /// Running tally: (files found so far, total bytes so far).
     var onFound: ((Int, Int64) -> Void)?

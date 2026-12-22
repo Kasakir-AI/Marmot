@@ -15,6 +15,8 @@ final class BigFilesModel: ObservableObject {
     @Published var foundBytes: Int64 = 0
     @Published var minSizeMB = 100
     @Published var minAgeDays = 0
+    /// The last scan was cancelled: the list is incomplete.
+    @Published var partial = false
 
     private var scanner: BigFileScanner?
 
@@ -25,6 +27,7 @@ final class BigFilesModel: ObservableObject {
     func startScan() {
         scanning = true
         scannedOnce = true
+        partial = false
         foundCount = 0
         foundBytes = 0
         let s = BigFileScanner()
@@ -44,6 +47,7 @@ final class BigFilesModel: ObservableObject {
             }.value
             self.files = found
             self.scanning = false
+            self.partial = s.isCancelled
         }
     }
 }

@@ -66,13 +66,14 @@ struct ChangePlan: Identifiable, Sendable {
     var items: [ChangeItem]
     let createdAt = Date()
 
-    init(title: String, source: String, items: [ChangeItem]) {
+    init(title: String, source: String, items: [ChangeItem], preserveSelection: Bool = false) {
         self.title = title
         self.source = source
         // High-risk items are never pre-selected, no matter who built them.
+        // A retry of items the user already ran keeps the earlier choice.
         self.items = items.map {
             var item = $0
-            if item.risk == .high { item.isSelected = false }
+            if !preserveSelection && item.risk == .high { item.isSelected = false }
             return item
         }
     }
@@ -123,6 +124,7 @@ enum ItemOutcome: String, Codable {
     case skippedAfterFailure = "Skipped (earlier step failed)"
     case coveredByParent = "Included in its parent folder"
     case failed = "Failed"
+    case cancelled = "Cancelled"
 }
 
 struct ItemResult: Identifiable, Codable, Sendable {
@@ -175,6 +177,15 @@ struct ExecutionResult: Sendable {
         results.filter { $0.outcome == .wouldRemove }.reduce(0) { $0 + $1.item.sizeBytes }
     }
     var failures: [ItemResult] { results.filter { $0.outcome == .failed } }
+
+    /// A plan that re-runs only the items that failed, so the UI can offer
+    /// a retry without rebuilding the original scan.
+    func failedItemsPlan(source: String? = nil) -> ChangePlan {
+        ChangePlan(title: planTitle,
+                   source: source ?? "Retry",
+                   items: failures.map(\.item),
+                   preserveSelection: true)
+    }
 }
 
 // MARK: - Overlapping targets

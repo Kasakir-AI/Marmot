@@ -16,7 +16,8 @@ struct AutopilotView: View {
                             message: "Write cleaning rules once — \"clear browser caches weekly\", "
                                 + "\"empty developer junk monthly\" — and Marmot runs them on schedule. "
                                 + "Runs are trash-first, logged in History, and announced with a "
-                                + "notification. Build artifacts and orphaned data stay manual-only.",
+                                + "notification. Autopilot rules and alerts run only while Marmot is open. "
+                                + "Build artifacts and orphaned data stay manual-only.",
                             buttonLabel: "Create First Rule",
                             tint: Theme.color(for: .autopilot)) {
                     showingNewRule = true
@@ -53,7 +54,9 @@ struct AutopilotView: View {
 
     private var ruleList: some View {
         List {
-            Label("Rules run while Marmot is open (keep the menu bar HUD on). Only low-risk items run unattended. Every run goes to the Trash and shows up in History — undo anytime.",
+            Label("Autopilot rules and alerts run only while Marmot is open. "
+                  + "Only low-risk items run unattended. Every run goes to the Trash "
+                  + "and shows up in History — undo anytime.",
                   systemImage: "info.circle")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -77,6 +80,7 @@ struct AutopilotView: View {
             ))
             .toggleStyle(.switch)
             .labelsHidden()
+            .accessibilityLabel(rule.name.isEmpty ? "Untitled rule" : rule.name)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

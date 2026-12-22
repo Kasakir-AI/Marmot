@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct AutopilotRule: Identifiable, Codable {
     enum Frequency: String, Codable, CaseIterable {
@@ -187,8 +188,12 @@ final class Autopilot: ObservableObject {
     private func save() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(rules) {
-            try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try encoder.encode(rules)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            Logger(subsystem: "dev.marmot.app", category: "Autopilot")
+                .error("Could not save Autopilot rules: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

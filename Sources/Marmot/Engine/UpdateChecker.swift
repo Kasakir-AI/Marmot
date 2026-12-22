@@ -74,7 +74,8 @@ enum UpdateChecker {
         let bundle = Bundle(path: app.path)
         // Sparkle
         if let feed = bundle?.infoDictionary?["SUFeedURL"] as? String,
-           let url = URL(string: feed) {
+           let url = URL(string: feed),
+           url.scheme?.lowercased() == "https" {
             if let latest = await latestSparkleVersion(url: url),
                isNewer(latest, than: app.version) {
                 return AppUpdate(id: app.path, appName: app.name,
@@ -98,9 +99,20 @@ enum UpdateChecker {
         return nil
     }
 
+    static let maxAppcastBytes = 2_000_000
+
     static func latestSparkleVersion(url: URL) async -> String? {
-        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        guard url.scheme?.lowercased() == "https" else { return nil }
+        guard let data = await fetch(url, maxBytes: maxAppcastBytes) else { return nil }
         return SparkleAppcastParser.latestVersion(in: data)
+    }
+
+    static func fetch(_ url: URL, maxBytes: Int) async -> Data? {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        guard data.count <= maxBytes else { return nil }
+        return data
     }
 
     static func masVersion(bundleID: String) async -> String? {
@@ -112,7 +124,7 @@ enum UpdateChecker {
         }
         comps.queryItems = query
         guard let url = comps.url,
-              let (data, _) = try? await URLSession.shared.data(from: url),
+              let data = await fetch(url, maxBytes: maxAppcastBytes),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let results = json["results"] as? [[String: Any]],
               let first = results.first,

@@ -40,7 +40,11 @@ final class DuplicateEngine {
         case verifying(done: Int, total: Int)
     }
 
-    var isCancelled = false
+    private let cancelled = CancelFlag()
+    var isCancelled: Bool {
+        get { cancelled.value }
+        set { cancelled.value = newValue }
+    }
     var onProgress: ((String) -> Void)?
     var onPhase: ((ScanPhase) -> Void)?
     private var candidateFiles = 0
@@ -239,6 +243,10 @@ final class DuplicateEngine {
     /// removed. The scan's sampled hash is fast; this makes removal exact.
     static func filesAreIdentical(_ first: String, _ second: String) -> Bool {
         guard first != second else { return false }
+        var stA = stat(), stB = stat()
+        guard lstat(first, &stA) == 0, lstat(second, &stB) == 0 else { return false }
+        if (stA.st_mode & S_IFMT) == S_IFLNK || (stB.st_mode & S_IFMT) == S_IFLNK { return false }
+        if stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino { return false }
         let fm = FileManager.default
         guard let sizeA = (try? fm.attributesOfItem(atPath: first))?[.size] as? Int64,
               let sizeB = (try? fm.attributesOfItem(atPath: second))?[.size] as? Int64,

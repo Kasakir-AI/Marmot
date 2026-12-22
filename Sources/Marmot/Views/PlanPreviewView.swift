@@ -22,6 +22,7 @@ struct PlanPreviewView: View {
 
     @State private var phase: Phase = .reviewing
     @State private var confirmApply = false
+    @State private var runTask: Task<Void, Never>?
     @AppStorage(Prefs.defaultDryRun) private var defaultDryRun = true
     @Environment(\.dismiss) private var dismiss
 
@@ -164,6 +165,7 @@ struct PlanPreviewView: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+            .accessibilityLabel(item.displayName)
             // Quitting the app and the Time Capsule backup are what make the
             // rest of the plan safe, so they can't be switched off here.
             .disabled(PlanGroup.prerequisites.contains(item.group))
@@ -307,6 +309,7 @@ struct PlanPreviewView: View {
             case .running:
                 Spacer()
                 Text("Working…").foregroundStyle(.secondary)
+                Button("Cancel") { runTask?.cancel() }
                 Spacer()
 
             case .finished(let result):
@@ -314,6 +317,9 @@ struct PlanPreviewView: View {
                     Label("Dry run — nothing was changed", systemImage: "eye")
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if !result.failures.isEmpty {
+                        Button("Retry failed items") { retryFailed(result) }
+                    }
                     Button("Back to Review") { phase = .reviewing }
                     Button {
                         confirmApply = true
@@ -322,6 +328,9 @@ struct PlanPreviewView: View {
                     }
                     Button("Close") { dismiss(); onDismiss(result) }
                 } else {
+                    if !result.failures.isEmpty {
+                        Button("Retry failed items") { retryFailed(result) }
+                    }
                     Spacer()
                     Button("Done") {
                         // Let the main window show the freed-space toast
@@ -361,13 +370,18 @@ struct PlanPreviewView: View {
         }
     }
 
+    private func retryFailed(_ result: ExecutionResult) {
+        plan = result.failedItemsPlan(source: plan.source)
+        phase = .reviewing
+    }
+
     private func run(dryRun: Bool) {
         phase = .running(progress: 0, current: "Starting…")
         let planCopy = plan
         let purge = allowPurgeRoots
         let userFiles = allowUserFiles
         let extras = extraRoots
-        Task {
+        runTask = Task {
             let result = await PlanExecutor.execute(planCopy, dryRun: dryRun,
                                                     allowPurgeRoots: purge,
                                                     allowUserFiles: userFiles,
@@ -442,7 +456,8 @@ struct ResultsView: View {
                                 Text("— " + r.detail)
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }

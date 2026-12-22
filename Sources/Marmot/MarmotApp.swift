@@ -52,7 +52,7 @@ struct MarmotApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView(fixedSize: true)
         }
     }
 }

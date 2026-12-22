@@ -10,6 +10,7 @@ struct TreemapView: View {
     var onHoverNode: (FileNode?) -> Void = { _ in }
 
     @State private var hovered: UUID?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -53,8 +54,10 @@ struct TreemapView: View {
     @ViewBuilder
     private func cellView(_ cell: TreemapLayout.Cell) -> some View {
         let color = cellColor(cell)
+        let fillOpacity = hovered == cell.id ? 0.98 : 0.94
+        let label = Contrast.labelColor(on: color, opacity: fillOpacity, darkMode: scheme == .dark)
         RoundedRectangle(cornerRadius: 3)
-            .fill(color.opacity(hovered == cell.id ? 0.85 : (cell.node.isDirectory ? 0.65 : 0.45)))
+            .fill(color.opacity(fillOpacity))
             .overlay(
                 RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5)
@@ -67,10 +70,9 @@ struct TreemapView: View {
                             .lineLimit(1)
                         Text(ByteFormat.string(cell.node.sizeBytes))
                             .font(.system(size: 9).monospacedDigit())
-                            .opacity(0.75)
                     }
                     .padding(4)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(label)
                 }
             }
             .onHover { inside in

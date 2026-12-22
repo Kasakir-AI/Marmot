@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Per-root history of top-level folder sizes, recorded on each Disk Map
 /// scan. Diffing the two most recent snapshots answers "what grew?" at the
@@ -92,8 +93,12 @@ final class FolderTrends {
     private func save() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(snapshots) {
-            try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try encoder.encode(snapshots)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            Logger(subsystem: "dev.marmot.app", category: "FolderTrends")
+                .error("Could not save folder trends: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

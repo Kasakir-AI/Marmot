@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct TrendPoint: Codable, Identifiable {
     var id = UUID()
@@ -123,8 +124,12 @@ final class TrendStore: ObservableObject {
     private func save() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(points) {
-            try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try encoder.encode(points)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            Logger(subsystem: "dev.marmot.app", category: "TrendStore")
+                .error("Could not save storage trends: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

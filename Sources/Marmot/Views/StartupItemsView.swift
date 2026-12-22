@@ -7,6 +7,7 @@ struct StartupItemsView: View {
     @State private var items: [StartupItem] = []
     @State private var loading = false
     @State private var loadedOnce = false
+    @State private var loginItemsDenied = false
     @State private var activePlan: ChangePlan?
 
     var body: some View {
@@ -45,6 +46,18 @@ struct StartupItemsView: View {
 
     private var itemList: some View {
         List {
+            if loginItemsDenied {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.shield")
+                        .foregroundStyle(.orange)
+                    Text("Marmot cannot read login items until Automation for System Events is allowed.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Open Settings") { Permissions.openAutomationSettings() }
+                        .controlSize(.small)
+                }
+            }
             Label("Fewer startup items = faster boot and less background load. Removing an entry never deletes the app itself.",
                   systemImage: "info.circle")
                 .font(.caption)
@@ -80,6 +93,9 @@ struct StartupItemsView: View {
                     if item.kind == .systemAgent || item.kind == .systemDaemon {
                         Badge(text: "admin to remove", color: .purple)
                     }
+                    if item.isDisabled {
+                        Badge(text: "disabled", color: .secondary)
+                    }
                 }
                 Text(item.detail)
                     .font(.caption.monospaced())
@@ -87,6 +103,17 @@ struct StartupItemsView: View {
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
+            if item.kind != .loginItem {
+                if item.isDisabled {
+                    Button("Enable…") {
+                        activePlan = StartupEngine.enablePlan(for: item)
+                    }
+                } else {
+                    Button("Disable…") {
+                        activePlan = StartupEngine.disablePlan(for: item)
+                    }
+                }
+            }
             Button("Remove…") {
                 activePlan = StartupEngine.removalPlan(for: item)
             }
@@ -107,7 +134,24 @@ struct StartupItemsView: View {
         loading = true
         loadedOnce = true
         Task { @MainActor in
-            items = await Task.detached(priority: .userInitiated) { StartupEngine.all() }.value
+            let snapshot = await Task.detached(priority: .userInitiated) { () -> ([StartupItem], Bool) in
+                let denied: Bool
+                let login: [StartupItem]
+                switch StartupEngine.readLoginItems() {
+                case .items(let found):
+                    login = found
+                    denied = false
+                case .automationDenied:
+                    login = []
+                    denied = true
+                }
+                let rest = StartupEngine.agents(in: SafetyRules.home + "/Library/LaunchAgents", kind: .userAgent)
+                    + StartupEngine.agents(in: "/Library/LaunchAgents", kind: .systemAgent)
+                    + StartupEngine.agents(in: "/Library/LaunchDaemons", kind: .systemDaemon)
+                return (login + rest, denied)
+            }.value
+            items = snapshot.0
+            loginItemsDenied = snapshot.1
             loading = false
         }
     }

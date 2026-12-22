@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct MaintenanceTask: Identifiable {
     struct Command {
@@ -17,10 +18,19 @@ struct MaintenanceTask: Identifiable {
     /// (e.g. `periodic`) were removed from modern macOS releases.
     var requiredBinary: String? = nil
 
-    var needsAdmin: Bool { commands.contains { $0.needsAdmin } }
+    var needsAdmin: Bool {
+        if id == "diaglogs" {
+            return !MaintenanceCatalog.systemDiagnosticReportPaths().isEmpty
+        }
+        return commands.contains { $0.needsAdmin }
+    }
 
     /// Turn this task into a reviewable plan.
     func plan() -> ChangePlan {
+        if id == "diaglogs" {
+            return ChangePlan(title: name, source: "Maintenance",
+                              items: MaintenanceCatalog.diagnosticReportItems(note: explanation, group: name))
+        }
         let items = commands.map { command in
             ChangeItem(target: command.text,
                        action: command.needsAdmin ? .runAdminCommand : .runCommand,
@@ -92,12 +102,7 @@ enum MaintenanceCatalog {
                 id: "diaglogs", name: "Clean Diagnostic Reports", icon: "waveform.path.ecg",
                 explanation: "Removes accumulated crash and diagnostic reports.",
                 effect: "Old crash reports are no longer available to inspect.",
-                commands: [
-                    // (N): zsh's "no matches" is an error by default, so an
-                    // already-empty folder would otherwise report Failed.
-                    .init(text: "/bin/rm -rf ~/Library/Logs/DiagnosticReports/*(N)"),
-                    .init(text: "/bin/rm -rf /Library/Logs/DiagnosticReports/*", needsAdmin: true)
-                ],
+                commands: [],
                 risk: .low),
             MaintenanceTask(
                 id: "purgemem", name: "Purge Memory Cache", icon: "memorychip",
@@ -121,5 +126,53 @@ enum MaintenanceCatalog {
                 risk: .low,
                 requiredBinary: "/usr/sbin/periodic")
         ]
+    }
+
+    static func systemDiagnosticReportPaths() -> [String] {
+        CleanupScanner.children(of: "/Library/Logs/DiagnosticReports")
+            .filter { !SafetyRules.isWhitelisted($0) }
+    }
+
+    /// One admin command: move every system report into a new Trash folder
+    /// (no overwrite) and hand that folder back to the current user.
+    static func systemDiagnosticReportsTrashCommand(paths: [String],
+                                                    uid: uid_t = getuid(),
+                                                    gid: gid_t = getgid()) -> String {
+        let prefix = SafetyRules.home + "/.Trash/Diagnostic Reports "
+        // The trap hands the folder back to the user even if a move fails
+        // partway, so root-owned files never get stuck in the Trash.
+        var steps = [
+            "dest=\(Shell.quoted(prefix))$(date +%s).$$",
+            "mkdir \"$dest\" || exit 1",
+            "trap 'chown -h -R \(uid):\(gid) \"$dest\"' EXIT"
+        ]
+        for path in paths {
+            steps.append("mv -n \(Shell.quoted(path)) \"$dest\"/")
+        }
+        steps.append("true")
+        return steps.joined(separator: "; ")
+    }
+
+    /// User crash reports stay per-file Trash items. System reports are one
+    /// admin move so the user sees a single prompt and the files stay recoverable.
+    static func diagnosticReportItems(note: String, group: String) -> [ChangeItem] {
+        var items: [ChangeItem] = []
+        for path in CleanupScanner.children(of: SafetyRules.home + "/Library/Logs/DiagnosticReports") {
+            items.append(ChangeItem(target: path, action: .moveToTrash,
+                                    sizeBytes: FileSizer.size(of: path),
+                                    risk: .low, note: note, group: group))
+        }
+        let system = systemDiagnosticReportPaths()
+        if !system.isEmpty {
+            let size = system.reduce(Int64(0)) { $0 + FileSizer.size(of: $1) }
+            items.append(ChangeItem(
+                target: systemDiagnosticReportsTrashCommand(paths: system),
+                action: .runAdminCommand,
+                sizeBytes: size,
+                risk: .low,
+                note: note,
+                group: group))
+        }
+        return items
     }
 }

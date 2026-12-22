@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct StartupItem: Identifiable {
     enum Kind: String, CaseIterable {
@@ -15,6 +16,13 @@ struct StartupItem: Identifiable {
     let plistPath: String?   // nil for login items
     let runAtLoad: Bool
     let keepAlive: Bool
+    /// True when launchd has this label disabled. Login items stay false.
+    var isDisabled: Bool = false
+}
+
+enum LoginItemsRead {
+    case items([StartupItem])
+    case automationDenied
 }
 
 /// Lists everything that starts automatically: login items plus third-party
@@ -22,20 +30,31 @@ struct StartupItem: Identifiable {
 enum StartupEngine {
 
     static func all() -> [StartupItem] {
-        loginItems()
+        let login: [StartupItem]
+        switch readLoginItems() {
+        case .items(let items): login = items
+        case .automationDenied: login = []
+        }
+        return login
             + agents(in: SafetyRules.home + "/Library/LaunchAgents", kind: .userAgent)
             + agents(in: "/Library/LaunchAgents", kind: .systemAgent)
             + agents(in: "/Library/LaunchDaemons", kind: .systemDaemon)
     }
 
     /// Login items via System Events (triggers the one-time Automation prompt).
-    static func loginItems() -> [StartupItem] {
+    static func readLoginItems() -> LoginItemsRead {
+        if Permissions.systemEventsAutomation == false { return .automationDenied }
         let script = "tell application \"System Events\" to get the name of every login item"
         let out = Shell.run("/usr/bin/osascript", ["-e", script], timeout: 15)
-        guard out.succeeded else { return [] }
+        if !out.succeeded {
+            if out.stderr.contains("-1743") || Permissions.systemEventsAutomation == false {
+                return .automationDenied
+            }
+            return .items([])
+        }
         let list = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !list.isEmpty else { return [] }
-        return list.components(separatedBy: ", ").map { name in
+        guard !list.isEmpty else { return .items([]) }
+        return .items(list.components(separatedBy: ", ").map { name in
             StartupItem(id: "login:" + name,
                         kind: .loginItem,
                         name: name,
@@ -43,11 +62,19 @@ enum StartupEngine {
                         plistPath: nil,
                         runAtLoad: true,
                         keepAlive: false)
+        })
+    }
+
+    static func loginItems() -> [StartupItem] {
+        switch readLoginItems() {
+        case .items(let items): return items
+        case .automationDenied: return []
         }
     }
 
     static func agents(in dir: String, kind: StartupItem.Kind) -> [StartupItem] {
-        CleanupScanner.children(of: dir)
+        let disabled = disabledLabels(for: kind)
+        return CleanupScanner.children(of: dir)
             .filter { $0.hasSuffix(".plist") }
             .compactMap { path in
                 let fileName = (path as NSString).lastPathComponent
@@ -75,7 +102,8 @@ enum StartupEngine {
                                    detail: program.isEmpty ? path : program,
                                    plistPath: path,
                                    runAtLoad: runAtLoad,
-                                   keepAlive: keepAlive)
+                                   keepAlive: keepAlive,
+                                   isDisabled: disabled.contains(label))
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
@@ -87,15 +115,22 @@ enum StartupEngine {
     /// overwritten.
     static func systemItemRemovalCommand(for path: String) -> String {
         let name = (path as NSString).lastPathComponent
-        var destination = SafetyRules.home + "/.Trash/" + name
-        if FileManager.default.fileExists(atPath: destination) {
-            let base = (name as NSString).deletingPathExtension
-            let ext = (name as NSString).pathExtension
-            let stamp = Int(Date().timeIntervalSince1970)
-            destination = SafetyRules.home + "/.Trash/\(base) \(stamp)" + (ext.isEmpty ? "" : "." + ext)
-        }
+        let trash = SafetyRules.home + "/.Trash"
+        let dest = trash + "/" + name
+        let uid = getuid()
+        let gid = getgid()
+        let ext = (name as NSString).pathExtension
+        // Collision handling happens at run time: a name taken between preview
+        // and execution still gets a unique Trash entry, and `mv -n` never
+        // overwrites. `[ -L ]` catches broken symlinks that `[ -e ]` misses.
+        // `chown -h` changes the Trash entry itself, never a symlink target.
         return "launchctl bootout system \(Shell.quoted(path)) 2>/dev/null; "
-            + "mv \(Shell.quoted(path)) \(Shell.quoted(destination))"
+            + "dest=\(Shell.quoted(dest)); "
+            + "if [ -e \"$dest\" ] || [ -L \"$dest\" ]; then dest=\(Shell.quoted(trash + "/" + (name as NSString).deletingPathExtension))"
+            + ".$(date +%s).$$"
+            + (ext.isEmpty ? "" : Shell.quoted("." + ext))
+            + "; fi; "
+            + "mv -n \(Shell.quoted(path)) \"$dest\" && [ ! -e \(Shell.quoted(path)) ] && [ ! -L \(Shell.quoted(path)) ] && chown -h \(uid):\(gid) \"$dest\""
     }
 
     static func removalPlan(for item: StartupItem) -> ChangePlan {
@@ -103,8 +138,7 @@ enum StartupEngine {
         switch item.kind {
         case .loginItem:
             items.append(ChangeItem(
-                target: "osascript -e " + Shell.quoted(
-                    "tell application \"System Events\" to delete login item \(Shell.appleScriptString(item.name))"),
+                target: Shell.osascriptCommand(script: Shell.deleteLoginItemScript, arguments: [item.name]),
                 action: .runCommand,
                 risk: .low,
                 note: "Removes the login item entry only — the app itself stays installed.",
@@ -138,5 +172,79 @@ enum StartupEngine {
         return ChangePlan(title: "Remove \(item.name) from startup",
                           source: "Startup Items",
                           items: items)
+    }
+
+    /// gui/<uid> for launch agents, system for daemons.
+    static func launchDomain(for kind: StartupItem.Kind, uid: uid_t = getuid()) -> String? {
+        switch kind {
+        case .loginItem: return nil
+        case .userAgent, .systemAgent: return "gui/\(uid)"
+        case .systemDaemon: return "system"
+        }
+    }
+
+    static func disableCommands(for item: StartupItem, uid: uid_t = getuid()) -> [String] {
+        guard let path = item.plistPath, let domain = launchDomain(for: item.kind, uid: uid) else { return [] }
+        return [
+            "launchctl bootout \(domain) \(Shell.quoted(path)) 2>/dev/null; true",
+            "launchctl disable \(Shell.quoted("\(domain)/\(item.name)"))"
+        ]
+    }
+
+    static func enableCommands(for item: StartupItem, uid: uid_t = getuid()) -> [String] {
+        guard let path = item.plistPath, let domain = launchDomain(for: item.kind, uid: uid) else { return [] }
+        return [
+            "launchctl enable \(Shell.quoted("\(domain)/\(item.name)"))",
+            "launchctl bootstrap \(domain) \(Shell.quoted(path))"
+        ]
+    }
+
+    static func disablePlan(for item: StartupItem) -> ChangePlan {
+        commandPlan(for: item, title: "Disable \(item.name)", commands: disableCommands(for: item),
+                    note: "Stops the item and keeps it from loading. The configuration file stays in place.")
+    }
+
+    static func enablePlan(for item: StartupItem) -> ChangePlan {
+        commandPlan(for: item, title: "Enable \(item.name)", commands: enableCommands(for: item),
+                    note: "Allows the item to load again and starts it.")
+    }
+
+    private static func commandPlan(for item: StartupItem, title: String,
+                                    commands: [String], note: String) -> ChangePlan {
+        let admin = item.kind == .systemAgent || item.kind == .systemDaemon
+        let items = commands.map { command in
+            ChangeItem(target: command,
+                       action: admin ? .runAdminCommand : .runCommand,
+                       risk: admin ? .medium : .low,
+                       note: note,
+                       group: item.kind.rawValue)
+        }
+        return ChangePlan(title: title, source: "Startup Items", items: items)
+    }
+
+    /// Labels launchd currently has disabled in this item's domain.
+    static func disabledLabels(for kind: StartupItem.Kind, uid: uid_t = getuid()) -> Set<String> {
+        guard let domain = launchDomain(for: kind, uid: uid) else { return [] }
+        let out = Shell.run("/bin/launchctl", ["print-disabled", domain], timeout: 10)
+        guard out.succeeded else { return [] }
+        return parseDisabledLabels(out.stdout)
+    }
+
+    /// Parses `launchctl print-disabled` output: `"label" => true` or `disabled`.
+    static func parseDisabledLabels(_ text: String) -> Set<String> {
+        var labels = Set<String>()
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.contains("=>") else { continue }
+            let parts = trimmed.components(separatedBy: "=>")
+            guard parts.count == 2 else { continue }
+            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: ";"))
+            guard value == "true" || value == "disabled" else { continue }
+            let raw = parts[0].trimmingCharacters(in: .whitespaces)
+            let label = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            if !label.isEmpty { labels.insert(label) }
+        }
+        return labels
     }
 }

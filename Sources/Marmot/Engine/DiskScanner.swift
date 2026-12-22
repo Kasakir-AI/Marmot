@@ -45,7 +45,11 @@ final class DiskScanner {
     ]
 
     private(set) var largeFiles: [LargeFile] = []
-    var isCancelled = false
+    private let cancelled = CancelFlag()
+    var isCancelled: Bool {
+        get { cancelled.value }
+        set { cancelled.value = newValue }
+    }
     var onProgress: ((String) -> Void)?
     private var skipCloud = true
     /// Guards `largeFiles` — top levels of the scan run in parallel.

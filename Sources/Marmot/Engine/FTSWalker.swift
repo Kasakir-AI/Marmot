@@ -81,3 +81,22 @@ enum FTSWalker {
         return true
     }
 }
+
+/// Thread-safe cancel bit for scanners that run off the main thread.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var value: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+        set {
+            lock.lock()
+            cancelled = newValue
+            lock.unlock()
+        }
+    }
+}
