@@ -5,16 +5,44 @@ import Darwin
 import UserNotifications
 
 /// Best-effort permission probes. macOS offers no query API for TCC grants,
-/// so we test readability of a file that is only readable with the grant.
+/// so we test readability of places that are only readable with the grant.
 enum Permissions {
 
-    /// Full Disk Access: the TCC database itself is unreadable without it.
+    /// Places only Full Disk Access can read. Several, because macOS
+    /// versions lock different ones: macOS 27 refuses the per-user TCC.db
+    /// even with Full Disk Access, while these stay readable with it.
+    static var fullDiskAccessProbes: [String] {
+        let home = NSHomeDirectory()
+        return [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            home + "/Library/Safari",
+            home + "/Library/Mail",
+            home + "/Library/Messages",
+            home + "/.Trash"
+        ]
+    }
+
     static var hasFullDiskAccess: Bool {
-        let probe = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
-        let fd = open(probe, O_RDONLY)
+        hasFullDiskAccess(probes: fullDiskAccessProbes, canRead: canRead)
+    }
+
+    /// Granted when any protected probe can be opened.
+    static func hasFullDiskAccess(probes: [String], canRead: (String) -> Bool) -> Bool {
+        probes.contains(where: canRead)
+    }
+
+    /// Opens a file for reading, or reads one entry of a folder, without
+    /// following a final symlink (a linked folder could point somewhere open).
+    static func canRead(_ path: String) -> Bool {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
         guard fd >= 0 else { return false }
-        close(fd)
-        return true
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { close(fd); return false }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { close(fd); return true }
+        guard let dir = fdopendir(fd) else { close(fd); return false }
+        defer { closedir(dir) }
+        errno = 0
+        return readdir(dir) != nil || errno == 0
     }
 
     static func openFullDiskAccessSettings() {
