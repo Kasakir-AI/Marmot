@@ -7,6 +7,51 @@
     <language>en</language>
     <!-- MARMOT_APPCAST_ITEMS -->
     <item>
+      <title>Marmot 1.1.0</title>
+      <description><![CDATA[
+<p>Marmot 1.1.0 fixes the cases where uninstalling an app got stuck, adds ways to stop and undo bigger jobs, and makes every cleanup a little safer.</p>
+<h3>Uninstalling works in more places</h3>
+<ul>
+<li><strong>Apps in your own Applications folder can be uninstalled.</strong> Apps in <code>~/Applications</code> used to be skipped by a safety rule. They're removed like any other app now. Only the app itself can go, never the folder.</li>
+<li><strong>App data that macOS briefly locks is removed too.</strong> Right after an app is removed, macOS keeps its sandbox data locked for a moment, so those items used to fail. Marmot now waits and tries again.</li>
+<li><strong>Retry failed items.</strong> If anything still couldn't be removed, the results show a <strong>Retry failed items</strong> button.</li>
+<li><strong>Unused Apps</strong> quits a running app first and honors Time Capsule, the same as the Uninstaller.</li>
+</ul>
+<h3>Stop and undo</h3>
+<ul>
+<li><strong>Cancel long jobs.</strong> Cleanup scans, Smart Scan (in the window and the menu bar), Big Files and applying a plan show their progress and can be cancelled. Whatever already happened stays listed.</li>
+<li><strong>Restore a whole clean.</strong> History groups everything by run, so you can put back a whole cleanup in one click, and search by file or tool. The Undo message now stays until you close it.</li>
+<li><strong>Disable startup items without deleting them.</strong> Launch agents and daemons can be turned off and back on later. Marmot shows the exact commands first.</li>
+</ul>
+<h3>Safer cleanups</h3>
+<ul>
+<li>The Trash is no longer checked for you after a scan, so emptying it never happens by surprise, and a rescan keeps the categories you unchecked.</li>
+<li>Leftover matching is stricter: an app's name only matches inside Application Support, and launch items must match its bundle ID exactly.</li>
+<li>"Clean Diagnostic Reports" in Maintenance moves the reports to the Trash and respects Protected Paths, instead of deleting them for good.</li>
+<li>Disk Map can now remove files from Documents, Desktop and other personal folders. They're marked high-risk, never pre-selected, and go to the Trash.</li>
+<li>Stronger checks right before removal: folders reached through shortcuts (symlinks), overly broad project folders and duplicate copies that are really the same file are all refused.</li>
+<li>Time Capsule archives keep app signatures, so a restored app still opens.</li>
+</ul>
+<h3>Settings and permissions</h3>
+<ul>
+<li>A new <strong>Permissions</strong> checklist shows what Marmot can access (Full Disk Access, App Management, Automation, Notifications) and opens the right System Settings page for each.</li>
+<li><strong>Open at Login</strong> is a new option, off unless you turn it on. Autopilot rules and alerts run only while Marmot is open.</li>
+<li>Homebrew upgrades in App Updates ask first and show the exact command.</li>
+</ul>
+<h3>Smaller fixes</h3>
+<ul>
+<li>Disk Map labels are easier to read, VoiceOver names every checkbox, the command palette works with the arrow keys, and Settings fits the window.</li>
+<li>A battery reporting "Normal" health no longer lowers the health score.</li>
+<li>Steadier live stats and quieter background work.</li>
+</ul>
+      ]]></description>
+      <pubDate>Tue, 22 Dec 2026 14:56:37 -0500</pubDate>
+      <sparkle:version>204</sparkle:version>
+      <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Kasakir-AI/Marmot/releases/download/v1.1.0/Marmot-1.1.0.zip" sparkle:edSignature="I/VurSt3HHBMB9D2lJsE2uBbwKXj7zCdF45ow6pdf89MItLVrv529hZYJ7GHgGc4hdVueSGwgM5UXeQLDF5UAw==" length="2705717" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Marmot 1.0.4</title>
       <description><![CDATA[
 <ul>

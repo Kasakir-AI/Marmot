@@ -2,6 +2,39 @@
 
 Every Marmot release, newest first. Downloads are on [GitHub Releases](https://github.com/Kasakir-AI/Marmot/releases).
 
+## 1.1.0 (2026-12-22)
+
+Marmot 1.1.0 fixes the cases where uninstalling an app got stuck, adds ways to stop and undo bigger jobs, and makes every cleanup a little safer.
+
+##### Uninstalling works in more places
+- **Apps in your own Applications folder can be uninstalled.** Apps in `~/Applications` used to be skipped by a safety rule. They're removed like any other app now. Only the app itself can go, never the folder.
+- **App data that macOS briefly locks is removed too.** Right after an app is removed, macOS keeps its sandbox data locked for a moment, so those items used to fail. Marmot now waits and tries again.
+- **Retry failed items.** If anything still couldn't be removed, the results show a **Retry failed items** button.
+- **Unused Apps** quits a running app first and honors Time Capsule, the same as the Uninstaller.
+
+##### Stop and undo
+- **Cancel long jobs.** Cleanup scans, Smart Scan (in the window and the menu bar), Big Files and applying a plan show their progress and can be cancelled. Whatever already happened stays listed.
+- **Restore a whole clean.** History groups everything by run, so you can put back a whole cleanup in one click, and search by file or tool. The Undo message now stays until you close it.
+- **Disable startup items without deleting them.** Launch agents and daemons can be turned off and back on later. Marmot shows the exact commands first.
+
+##### Safer cleanups
+- The Trash is no longer checked for you after a scan, so emptying it never happens by surprise, and a rescan keeps the categories you unchecked.
+- Leftover matching is stricter: an app's name only matches inside Application Support, and launch items must match its bundle ID exactly.
+- "Clean Diagnostic Reports" in Maintenance moves the reports to the Trash and respects Protected Paths, instead of deleting them for good.
+- Disk Map can now remove files from Documents, Desktop and other personal folders. They're marked high-risk, never pre-selected, and go to the Trash.
+- Stronger checks right before removal: folders reached through shortcuts (symlinks), overly broad project folders and duplicate copies that are really the same file are all refused.
+- Time Capsule archives keep app signatures, so a restored app still opens.
+
+##### Settings and permissions
+- A new **Permissions** checklist shows what Marmot can access (Full Disk Access, App Management, Automation, Notifications) and opens the right System Settings page for each.
+- **Open at Login** is a new option, off unless you turn it on. Autopilot rules and alerts run only while Marmot is open.
+- Homebrew upgrades in App Updates ask first and show the exact command.
+
+##### Smaller fixes
+- Disk Map labels are easier to read, VoiceOver names every checkbox, the command palette works with the arrow keys, and Settings fits the window.
+- A battery reporting "Normal" health no longer lowers the health score.
+- Steadier live stats and quieter background work.
+
 ## 1.0.4 (2026-11-26)
 
 - **Clearer help when uninstalling an app is blocked.** macOS only lets Marmot remove other apps if you turn on Marmot under App Management in System Settings. When that's off, the results now say so and show an **Open Settings** button that takes you straight there. Quit and reopen Marmot after turning it on.
